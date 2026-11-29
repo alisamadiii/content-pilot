@@ -341,3 +341,104 @@ export const netlifyDeploy = pgTable(
   },
   (table) => [index('idx_netlify_deploy_project').on(table.projectId, table.id)]
 );
+
+// ---------------------------------------------------------------------------
+// MCP connector OAuth 2.1 (Claude.ai / ChatGPT custom connectors). Pilot is
+// the authorization server; identity comes from the hub via a signed grant
+// assertion. Codes, tokens and client secrets are stored as sha256 hex only.
+// ---------------------------------------------------------------------------
+
+export const MCP_CLIENT_KIND_VALUES = ['dcr', 'cimd'] as const;
+export type McpClientKind = (typeof MCP_CLIENT_KIND_VALUES)[number];
+
+// One row per OAuth client: dynamically registered (RFC 7591, id `mcp_…`) or
+// a Client ID Metadata Document (id = its https URL).
+export const mcpOauthClient = pgTable('mcp_oauth_client', {
+  id: text('id').primaryKey(),
+  kind: text('kind').$type<McpClientKind>().notNull().default('dcr'),
+  clientName: text('client_name'),
+  // JSON string[]
+  redirectUris: text('redirect_uris').notNull(),
+  tokenEndpointAuthMethod: text('token_endpoint_auth_method').notNull().default('none'),
+  clientSecretHash: text('client_secret_hash'),
+  // JSON string[]
+  grantTypes: text('grant_types').notNull(),
+  // Raw registration document, JSON.
+  metadata: text('metadata').notNull().default('{}'),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+  refreshedAt: timestamp('refreshed_at'),
+});
+
+// A pending /authorize request while the user is over on the hub. Its id is
+// the `state` pilot sends to the hub and the nonce the hub signs back.
+export const mcpOauthAuthzRequest = pgTable('mcp_oauth_authz_request', {
+  id: text('id').primaryKey(),
+  clientId: text('client_id').notNull(),
+  redirectUri: text('redirect_uri').notNull(),
+  codeChallenge: text('code_challenge').notNull(),
+  // The client's own state, echoed back on redirect.
+  clientState: text('client_state'),
+  scope: text('scope'),
+  resource: text('resource'),
+  expiresAt: timestamp('expires_at').notNull(),
+  consumedAt: timestamp('consumed_at'),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+});
+
+// The consent: hub user `sub` connected client `clientId`. Tokens hang off it;
+// revoking the grant kills every token.
+export const mcpOauthGrant = pgTable(
+  'mcp_oauth_grant',
+  {
+    id: serial('id').primaryKey(),
+    clientId: text('client_id').notNull(),
+    sub: text('sub').notNull(),
+    email: text('email'),
+    name: text('name'),
+    // JSON GrantProject[] — snapshot of the hub's project list for `sub`,
+    // refreshed on list_projects / open_preview; the fallback when the hub
+    // is unreachable.
+    projects: text('projects').notNull().default('[]'),
+    projectsRefreshedAt: timestamp('projects_refreshed_at'),
+    scope: text('scope'),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+    revokedAt: timestamp('revoked_at'),
+  },
+  (table) => [index('idx_mcp_oauth_grant_sub').on(table.sub)]
+);
+
+export const mcpOauthCode = pgTable('mcp_oauth_code', {
+  codeHash: text('code_hash').primaryKey(),
+  grantId: integer('grant_id').notNull(),
+  clientId: text('client_id').notNull(),
+  redirectUri: text('redirect_uri').notNull(),
+  codeChallenge: text('code_challenge').notNull(),
+  resource: text('resource'),
+  expiresAt: timestamp('expires_at').notNull(),
+  usedAt: timestamp('used_at'),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+});
+
+export const MCP_TOKEN_KIND_VALUES = ['access', 'refresh'] as const;
+export type McpTokenKind = (typeof MCP_TOKEN_KIND_VALUES)[number];
+
+// Access + refresh tokens. Refresh tokens rotate: `rotated_at` marks a spent
+// one, and a spent token presented again revokes the whole `family_id`.
+export const mcpOauthToken = pgTable(
+  'mcp_oauth_token',
+  {
+    tokenHash: text('token_hash').primaryKey(),
+    kind: text('kind').$type<McpTokenKind>().notNull(),
+    grantId: integer('grant_id').notNull(),
+    familyId: text('family_id').notNull(),
+    expiresAt: timestamp('expires_at').notNull(),
+    revokedAt: timestamp('revoked_at'),
+    rotatedAt: timestamp('rotated_at'),
+    lastUsedAt: timestamp('last_used_at'),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+  },
+  (table) => [
+    index('idx_mcp_oauth_token_grant').on(table.grantId),
+    index('idx_mcp_oauth_token_family').on(table.familyId),
+  ]
+);

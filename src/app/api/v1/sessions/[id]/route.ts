@@ -1,22 +1,16 @@
-import { and, asc, eq, inArray, isNotNull } from 'drizzle-orm';
-import { existsSync } from 'fs';
-import { join } from 'path';
+import { and, asc, eq, isNotNull } from 'drizzle-orm';
 import { z } from 'zod';
 import { client, db } from '@/db';
 import { previewAttachment, previewMessage, previewSession } from '@/db/schema';
+import { closeSession } from '@/lib/close-session';
+import { publishSession } from '@/lib/publish-session';
 import {
   authenticateSessionRequest,
   sessionCorsHeaders,
 } from '@/lib/session-auth';
-import { removeSessionUploads } from '@/lib/uploads';
-import { isBackupRepoName, queueBackup } from '@/worker/backup';
+import { hasInFlightMessage } from '@/lib/session-inflight';
+import { isBackupRepoName } from '@/worker/backup';
 import { previewConfig, previewUrlFor } from '@/preview/config';
-import {
-  git,
-  repoDir,
-  squashIntoDefault,
-  syncRepo,
-} from '@/worker/git';
 
 const actionSchema = z.discriminatedUnion('action', [
   z.object({
@@ -152,76 +146,23 @@ export const POST = async (
   }
 
   if (parsed.data.action === 'publish') {
-    const row = result.row;
     // Never squash mid-edit — the working tree belongs to the in-flight run.
-    const [inFlight] = await db
-      .select({ id: previewMessage.id })
-      .from(previewMessage)
-      .where(
-        and(
-          eq(previewMessage.sessionId, id),
-          inArray(previewMessage.status, ['queued', 'running'])
-        )
-      )
-      .limit(1);
-    if (inFlight) {
+    if (await hasInFlightMessage(id)) {
       return Response.json(
         { error: 'The AI is still working on a request. Wait for it to finish, then publish.' },
         { status: 409, headers }
       );
     }
-    try {
-      let dir: string;
-      if (row.source === 'upload') {
-        // Upload workspaces have no remote and can never be re-cloned — the
-        // local clone IS the project. A missing dir is a hard error.
-        dir = repoDir(row.projectId);
-        if (!existsSync(join(dir, '.git'))) {
-          return Response.json(
-            {
-              error:
-                "This uploaded project's files are missing from the preview server. Re-import the project to continue.",
-            },
-            { status: 422, headers }
-          );
-        }
-      } else {
-        // syncRepo re-clones if the workspace was cleaned and resets the branch
-        // to its pushed state (every applied edit is already committed+pushed).
-        dir = await syncRepo({
-          projectId: row.projectId,
-          owner: row.owner,
-          repo: row.repo,
-          branch: row.branch,
-        });
-      }
-      const squash = await squashIntoDefault({
-        dir,
-        branch: row.branch,
-        message: `Publish site edits (session ${row.id})`,
-        author:
-          row.commitAuthorName && row.commitAuthorEmail
-            ? { name: row.commitAuthorName, email: row.commitAuthorEmail }
-            : null,
-      });
-      if (squash.conflict) {
-        return Response.json(
-          { error: 'merge_conflict' },
-          { status: 409, headers }
-        );
-      }
-      if (row.source === 'upload' && squash.changed && parsed.data.backupRepo) {
-        // Mirror the new main to the hub-linked backup repo (fire-and-forget).
-        void queueBackup(row.projectId ?? '', parsed.data.backupRepo);
-      }
-      return Response.json(
-        { id, sha: squash.sha, changed: squash.changed },
-        { status: 200, headers }
-      );
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'publish failed';
-      return Response.json({ error: message }, { status: 500, headers });
+    const published = await publishSession(result.row, {
+      backupRepo: parsed.data.backupRepo,
+    });
+    if (!published.ok) {
+      return Response.json({ error: published.error }, { status: published.status, headers });
     }
+    return Response.json(
+      { id, sha: published.sha, changed: published.changed },
+      { status: 200, headers }
+    );
   }
 
   // The API only writes intent; the supervisor acts on its next reconcile pass.
@@ -280,21 +221,6 @@ export const POST = async (
     return Response.json({ id, canceled: true }, { status: 200, headers });
   }
 
-  const status = parsed.data.reason === 'published' ? 'published' : 'closed';
-  await db
-    .update(previewSession)
-    .set({ status, closedAt: new Date(), updatedAt: new Date() })
-    .where(eq(previewSession.id, id));
-  // Uploaded images die with the chat. The supervisor's teardown also does
-  // this, but only for sessions it still has live — a paused session closed
-  // from the hub never reaches it, so the route cleans up as well (idempotent;
-  // the staging dir is on the shared workspace volume).
-  await db.delete(previewAttachment).where(eq(previewAttachment.sessionId, id));
-  await removeSessionUploads(id);
-  try {
-    await client.notify('cp_preview', '');
-  } catch {
-    // supervisor also polls
-  }
+  const status = await closeSession(id, parsed.data.reason);
   return Response.json({ id, status }, { status: 200, headers });
 };

@@ -4,7 +4,7 @@ import { client } from '@/db';
 import { ensureWorkspace } from '../worker/config';
 import { checkAiAvailability } from './ai-availability';
 import { writeGeminiRuntime } from './gemini-setup';
-import { previewConfig } from './config';
+import { previewConfig, previewFrameAncestors } from './config';
 import { startProxy } from './proxy';
 import {
   bootReconcile,
@@ -47,6 +47,7 @@ const main = async () => {
   writeGeminiRuntime(log);
 
   startProxy(previewConfig.proxyPort);
+  console.log(`[preview] frame-ancestors: ${previewFrameAncestors().join(' ')}`);
   log(
     `proxy listening on :${previewConfig.proxyPort} — preview base ${previewConfig.urlBase}, max ${previewConfig.maxSessions} sessions, idle TTL ${previewConfig.idleMinutes}m`
   );

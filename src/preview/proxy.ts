@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'http';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import httpProxy from 'http-proxy';
-import { previewConfig } from './config';
+import { previewConfig, previewFrameAncestors } from './config';
 
 /**
  * One reverse proxy for every preview session. Routing key is the leftmost
@@ -30,6 +30,23 @@ const OVERLAY_TAG = (() => {
     return '';
   }
 })();
+
+/**
+ * Sets the `frame-ancestors` directive on a (possibly absent) upstream CSP:
+ * replaces an existing directive, otherwise appends one. Exported for tests.
+ */
+export const mergeFrameAncestors = (
+  upstream: string | string[] | undefined,
+  ancestors: string[]
+): string => {
+  const directive = `frame-ancestors ${ancestors.join(' ')}`;
+  const existing = Array.isArray(upstream) ? upstream.join('; ') : upstream || '';
+  const kept = existing
+    .split(';')
+    .map((part) => part.trim())
+    .filter((part) => part && !/^frame-ancestors\b/i.test(part));
+  return [...kept, directive].join('; ');
+};
 
 /** Inlines the overlay before </head> (else </body>, else appended). Exported for tests. */
 export const injectOverlay = (html: string, tag: string = OVERLAY_TAG): string => {
@@ -64,7 +81,14 @@ const endedPage = `<!doctype html><meta charset="utf-8"><title>Preview ended</ti
 <div style="text-align:center"><h1 style="font-size:1.25rem">This preview session has ended</h1>
 <p style="color:#666">Close this tab and start a new editing session from your dashboard.</p></div></body>`;
 
-export const startProxy = (port: number = previewConfig.proxyPort) => {
+export const startProxy = (
+  port: number = previewConfig.proxyPort,
+  options: { frameAncestors?: string[] } = {}
+) => {
+  // Previews are embedded by the hub canvas and by the MCP App inside
+  // Claude/ChatGPT; the dev server's own headers never anticipate that, so the
+  // proxy owns framing policy: strip X-Frame-Options, set frame-ancestors.
+  const frameAncestors = options.frameAncestors ?? previewFrameAncestors();
   const proxy = httpProxy.createProxyServer({
     ws: true,
     changeOrigin: true,
@@ -87,9 +111,16 @@ export const startProxy = (port: number = previewConfig.proxyPort) => {
       // no cache-control, so CF edge-caches css/js by extension (4h default) and
       // reloads serve pre-edit styles. no-store makes CF bypass every response.
       headers['cache-control'] = 'no-store';
+      delete headers['x-frame-options'];
       const status = proxyRes.statusCode || 200;
       const type = String(proxyRes.headers['content-type'] || '');
       const isHtml = type.includes('text/html');
+      if (isHtml) {
+        headers['content-security-policy'] = mergeFrameAncestors(
+          headers['content-security-policy'],
+          frameAncestors
+        );
+      }
 
       if (!isHtml) {
         // Everything else (JS/CSS/images/SSE/HMR) streams through untouched.
@@ -134,7 +165,10 @@ export const startProxy = (port: number = previewConfig.proxyPort) => {
     const id = sessionIdFromHost(req.headers.host);
     const port = routes.get(id);
     if (!port) {
-      res.writeHead(404, { 'Content-Type': 'text/html' });
+      res.writeHead(404, {
+        'Content-Type': 'text/html',
+        'Content-Security-Policy': mergeFrameAncestors(undefined, frameAncestors),
+      });
       res.end(endedPage);
       return;
     }

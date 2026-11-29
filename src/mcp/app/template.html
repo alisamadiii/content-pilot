@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live preview</title>
+<style>
+:root {
+  --bg: #ffffff; --fg: #111318; --muted: #6b7280; --line: #e5e7eb; --card: #f7f7f8;
+  --accent: #2563eb; --accent-fg: #ffffff; --ok: #15803d; --warn: #b45309; --err: #b91c1c;
+  --radius: 10px; --font: var(--font-sans, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --bg: #0f1115; --fg: #e5e7eb; --muted: #9ca3af; --line: #262a33; --card: #161922;
+  --accent: #3b82f6; --ok: #22c55e; --warn: #f59e0b; --err: #f87171; color-scheme: dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f1115; --fg: #e5e7eb; --muted: #9ca3af; --line: #262a33; --card: #161922;
+    --accent: #3b82f6; --ok: #22c55e; --warn: #f59e0b; --err: #f87171; color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--fg); font: 13px/1.45 var(--font); }
+body { padding: 0; }
+.app { display: flex; flex-direction: column; min-height: 100%; }
+.bar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
+.dot.ready { background: var(--ok); } .dot.boot { background: var(--warn); animation: pulse 1.2s infinite; } .dot.err { background: var(--err); }
+@keyframes pulse { 50% { opacity: .35; } }
+.title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40%; }
+.status { color: var(--muted); white-space: nowrap; }
+.spacer { flex: 1; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; background: transparent; color: var(--muted); padding: 4px 9px; cursor: pointer; font: inherit; }
+.seg button.on { background: var(--card); color: var(--fg); }
+button.btn { border: 1px solid var(--line); background: var(--card); color: var(--fg); border-radius: 8px; padding: 5px 10px; cursor: pointer; font: inherit; }
+button.btn.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); font-weight: 600; }
+button.btn:disabled { opacity: .5; cursor: default; }
+.stage { position: relative; background: var(--card); display: flex; justify-content: center; overflow: hidden; }
+.frame-wrap { width: 100%; height: 440px; transition: width .2s; background: #fff; }
+.frame-wrap.tablet { width: 768px; max-width: 100%; } .frame-wrap.mobile { width: 390px; max-width: 100%; }
+iframe { width: 100%; height: 100%; border: 0; display: block; }
+.card { padding: 22px 16px; text-align: center; max-width: 480px; margin: 0 auto; }
+.card h2 { margin: 0 0 6px; font-size: 15px; } .card p { margin: 0 0 12px; color: var(--muted); }
+.card .err { color: var(--err); word-break: break-word; }
+.changes { border-top: 1px solid var(--line); padding: 8px 10px; }
+.changes h3 { margin: 0 0 6px; font-size: 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .03em; }
+.changes ul { margin: 0; padding: 0; list-style: none; max-height: 120px; overflow: auto; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.changes li { display: flex; gap: 8px; padding: 2px 0; }
+.changes .st { width: 1.2em; color: var(--muted); } .changes .st.A { color: var(--ok); } .changes .st.D { color: var(--err); } .changes .st.M { color: var(--warn); }
+.hint { color: var(--muted); font-size: 12px; margin-top: 6px; }
+.hidden { display: none !important; }
+.flash { animation: flash .9s ease-out; }
+@keyframes flash { 0% { box-shadow: inset 0 0 0 3px var(--accent); } 100% { box-shadow: none; } }
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <div class="bar">
+    <span class="dot" id="dot"></span>
+    <span class="title" id="title">Live preview</span>
+    <span class="status" id="status">connecting…</span>
+    <span class="spacer"></span>
+    <span class="seg" id="devices">
+      <button data-device="desktop" class="on" title="Desktop">Desktop</button>
+      <button data-device="tablet" title="Tablet">Tablet</button>
+      <button data-device="mobile" title="Phone">Phone</button>
+    </span>
+    <button class="btn" id="open">Open ↗</button>
+    <button class="btn" id="full" title="Fullscreen">⤢</button>
+  </div>
+  <div class="stage" id="stage">
+    <div class="frame-wrap" id="frameWrap"><iframe id="frame" title="Website preview" referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-forms allow-popups"></iframe></div>
+    <div class="card hidden" id="card"><h2 id="cardTitle"></h2><p id="cardBody"></p><button class="btn" id="cardOpen">Open preview in a new tab</button></div>
+  </div>
+  <div class="changes">
+    <div style="display:flex;align-items:center;gap:8px">
+      <h3 style="flex:1" id="changesTitle">Unpublished changes</h3>
+      <button class="btn" id="discard">Discard all</button>
+      <button class="btn primary" id="publish">Publish</button>
+    </div>
+    <ul id="changes"></ul>
+    <div class="hint" id="hint"></div>
+  </div>
+</div>
+<script>/*__APP_JS__*/</script>
+</body>
+</html>

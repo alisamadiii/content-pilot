@@ -29,7 +29,7 @@ export const MAX_FILES = 40;
 export const MAX_PER_FILE = 200;
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 
-const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', '.astro', '.next', '.vercel', '.output', 'build']);
+export const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', '.astro', '.next', '.vercel', '.output', 'build']);
 /**
  * Developer-facing files the owner never means by "everywhere": agent
  * skills/notes, legacy CMS config, docs, email templates, config. (EmpowerHer

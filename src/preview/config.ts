@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { createHash } from 'crypto';
 
 /**
  * Preview-supervisor configuration. Everything URL-shaped is env-driven so the
@@ -40,3 +41,39 @@ export const previewConfig = {
 
 export const previewUrlFor = (sessionId: string) =>
   previewConfig.urlBase.replace('{id}', sessionId);
+
+const originOf = (value: string | undefined): string | null => {
+  if (!value) return null;
+  try {
+    return new URL(value).origin;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Who may embed a preview in an iframe (CSP frame-ancestors on every proxied
+ * HTML page): the preview itself, the Client Hub canvas, and the MCP App
+ * sandboxes of Claude (hash-based host derived from the MCP server URL) and
+ * ChatGPT. PREVIEW_FRAME_ANCESTORS overrides the whole list (space separated).
+ */
+export const previewFrameAncestors = (
+  env: Record<string, string | undefined> = process.env
+): string[] => {
+  const override = env.PREVIEW_FRAME_ANCESTORS?.trim();
+  if (override) return override.split(/\s+/).filter(Boolean);
+  const out = new Set<string>(["'self'"]);
+  const hub = originOf(env.HUB_URL);
+  if (hub) out.add(hub);
+  const pilot = originOf(env.MCP_PUBLIC_URL || env.BETTER_AUTH_URL);
+  if (pilot) {
+    out.add(pilot);
+    const serverUrl = `${pilot.replace(/\/+$/, '')}/api/mcp`;
+    const hash = createHash('sha256').update(serverUrl).digest('hex').slice(0, 32);
+    out.add(`https://${hash}.claudemcpcontent.com`);
+  }
+  out.add('https://claude.ai');
+  out.add('https://chatgpt.com');
+  out.add('https://*.oaiusercontent.com');
+  return [...out];
+};

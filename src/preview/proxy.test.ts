@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { createServer, request, type IncomingMessage, type Server } from 'http';
 import { connect } from 'net';
+import { previewFrameAncestors } from './config';
 import {
   injectOverlay,
+  mergeFrameAncestors,
   registerRoute,
   sessionIdFromHost,
   startProxy,
@@ -161,4 +163,44 @@ test('a websocket upgrade for an unknown session is dropped without a response',
     sock.on('error', () => resolve(data));
   });
   assert.equal(outcome, '');
+});
+
+// ------------------------------------------------------- frame-ancestors
+
+test('mergeFrameAncestors appends or replaces the directive', () => {
+  assert.equal(mergeFrameAncestors(undefined, ["'self'", 'https://a.test']), "frame-ancestors 'self' https://a.test");
+  assert.equal(
+    mergeFrameAncestors("default-src 'self'; frame-ancestors 'none'", ['https://a.test']),
+    "default-src 'self'; frame-ancestors https://a.test"
+  );
+  assert.equal(mergeFrameAncestors(["img-src *", "script-src 'self'"], ['https://a.test']), "img-src *; script-src 'self'; frame-ancestors https://a.test");
+});
+
+test('HTML responses carry frame-ancestors and lose X-Frame-Options; the ended page too', async () => {
+  const res = await get('live.localhost', '/');
+  assert.match(String(res.headers['content-security-policy']), /^frame-ancestors 'self' /);
+  assert.match(String(res.headers['content-security-policy']), /https:\/\/claude\.ai/);
+  assert.match(String(res.headers['content-security-policy']), /\.claudemcpcontent\.com/);
+  assert.match(String(res.headers['content-security-policy']), /https:\/\/\*\.oaiusercontent\.com/);
+  assert.equal(res.headers['x-frame-options'], undefined);
+  const css = await get('live.localhost', '/style.css');
+  assert.equal(css.headers['content-security-policy'], undefined);
+  const ended = await get('nope.localhost', '/');
+  assert.equal(ended.status, 404);
+  assert.match(String(ended.headers['content-security-policy']), /^frame-ancestors /);
+});
+
+test('previewFrameAncestors derives the Claude sandbox host from the MCP URL and honours the override', () => {
+  const list = previewFrameAncestors({
+    HUB_URL: 'https://hub.example.com/',
+    MCP_PUBLIC_URL: 'https://pilot.example.com',
+  });
+  assert.equal(list[0], "'self'");
+  assert.ok(list.includes('https://hub.example.com'));
+  assert.ok(list.includes('https://pilot.example.com'));
+  assert.ok(list.some((v) => /^https:\/\/[0-9a-f]{32}\.claudemcpcontent\.com$/.test(v)));
+  assert.deepEqual(
+    previewFrameAncestors({ PREVIEW_FRAME_ANCESTORS: "'self' https://x.test" }),
+    ["'self'", 'https://x.test']
+  );
 });

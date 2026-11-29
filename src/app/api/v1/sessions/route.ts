@@ -1,23 +1,14 @@
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
-import { client, db } from '@/db';
+import { db } from '@/db';
 import {
   PREVIEW_SESSION_LIVE_STATUSES,
   previewSession,
 } from '@/db/schema';
-import { existsSync } from 'fs';
-import { join } from 'path';
-import { repoDir } from '@/worker/git';
-import { isReplacing } from '@/worker/replace';
 import { isProjectId } from '@/lib/project-id';
-import { getMaxSessions, getProvider } from '@/lib/settings';
-import {
-  authenticateSessionRequest,
-  newSessionId,
-  sessionCorsHeaders,
-} from '@/lib/session-auth';
-import { previewUrlFor } from '@/preview/config';
-import { isPreviewBranch, isValidBranchName } from '@/preview/branch-name';
+import { authenticateSessionRequest, sessionCorsHeaders } from '@/lib/session-auth';
+import { createOrJoinSession, publicSession } from '@/lib/session-service';
+import { isValidBranchName } from '@/preview/branch-name';
 
 const LIVE = [...PREVIEW_SESSION_LIVE_STATUSES];
 
@@ -49,24 +40,6 @@ const createSchema = z.object({
    * Omitted/'github' = today's clone-and-push flow.
    */
   source: z.enum(['github', 'upload']).optional(),
-});
-
-/** Two sessions are "the same branch" when both are named-and-equal, or both are default previews. */
-const sameBranch = (existing: string, requested: string | undefined) =>
-  requested === undefined ? isPreviewBranch(existing) : existing === requested;
-
-const publicSession = (row: typeof previewSession.$inferSelect) => ({
-  id: row.id,
-  projectId: row.projectId,
-  source: row.source,
-  owner: row.owner,
-  repo: row.repo,
-  status: row.status,
-  branch: row.branch,
-  previewUrl: previewUrlFor(row.id),
-  error: row.error,
-  provider: row.provider,
-  createdAt: row.createdAt,
 });
 
 export const OPTIONS = async (request: Request) => {
@@ -101,127 +74,31 @@ export const POST = async (request: Request) => {
     );
   }
 
-  // A source replace is swapping the workspace; nothing may boot on it.
-  if (isReplacing(input.projectId)) {
-    return Response.json(
-      {
-        error: 'A new version of this site is being imported. Try again in a moment.',
-        code: 'replace_in_progress',
-      },
-      { status: 409, headers }
-    );
-  }
-
-  // One live session per project — a second start joins the existing session
-  // (two hub tabs / two collaborators share one preview). A paused session is
-  // joined too: it's revived below instead of creating a fresh one, so the
-  // branch, conversation, and any unpublished edits carry over.
-  const [existing] = await db
-    .select()
-    .from(previewSession)
-    .where(
-      and(
-        eq(previewSession.projectId, input.projectId),
-        inArray(previewSession.status, [...LIVE, 'paused'])
-      )
-    )
-    .limit(1);
-  // A session on another branch can't be joined: one clone per project means one
-  // checked-out branch. The hub closes the old session before asking for a new
-  // branch, so this only fires on a race between two tabs.
-  if (existing && !sameBranch(existing.branch, input.branch)) {
-    return Response.json(
-      { error: 'branch_mismatch', session: publicSession(existing) },
-      { status: 409, headers }
-    );
-  }
-  if (existing && existing.status !== 'paused') {
-    return Response.json(publicSession(existing), { status: 200, headers });
-  }
-
-  const activeRows = await db
-    .select({ id: previewSession.id })
-    .from(previewSession)
-    .where(inArray(previewSession.status, LIVE));
-  if (activeRows.length >= (await getMaxSessions())) {
-    return Response.json(
-      { error: 'All preview slots are busy right now. Please try again in a few minutes.' },
-      { status: 429, headers }
-    );
-  }
-
-  // Revive a paused session in place: flip back to 'starting' and let the
-  // supervisor relaunch against the warm workspace. Same slot accounting as a
-  // fresh session (checked above).
-  if (existing) {
-    const [revived] = await db
-      .update(previewSession)
-      .set({
-        status: 'starting',
-        error: null,
-        lastActivityAt: new Date(),
-        idleWarnedAt: null,
-        updatedAt: new Date(),
-      })
-      .where(eq(previewSession.id, existing.id))
-      .returning();
-    try {
-      await client.notify('cp_preview', '');
-    } catch {
-      // supervisor also polls
-    }
-    return Response.json(publicSession(revived), { status: 200, headers });
-  }
-
-  if (!input.owner || !input.repo) {
-    return Response.json(
-      { error: 'owner and repo are required.' },
-      { status: 400, headers }
-    );
-  }
-  const resolved = { owner: input.owner, repo: input.repo };
-  if (input.source === 'upload') {
-    // Upload workspaces must already exist (imports route); they can never
-    // be re-cloned.
-    if (!existsSync(join(repoDir(input.projectId), '.git'))) {
-      return Response.json(
-        {
-          error:
-            "This uploaded project's files are missing from the preview server. Re-import the project to continue.",
-        },
-        { status: 422, headers }
-      );
+  const result = await createOrJoinSession(input);
+  if (!result.ok) {
+    switch (result.code) {
+      case 'replace_in_progress':
+        return Response.json(
+          { error: result.message, code: result.code },
+          { status: 409, headers }
+        );
+      case 'branch_mismatch':
+        return Response.json(
+          { error: 'branch_mismatch', session: publicSession(result.session) },
+          { status: 409, headers }
+        );
+      case 'slots_busy':
+        return Response.json({ error: result.message }, { status: 429, headers });
+      case 'owner_repo_required':
+        return Response.json({ error: result.message }, { status: 400, headers });
+      case 'workspace_missing':
+        return Response.json({ error: result.message }, { status: 422, headers });
     }
   }
-
-  const id = newSessionId();
-  // Provider is bound now and never re-read — a mid-life setting change only
-  // affects the next fresh session (resume ids are provider-specific).
-  const provider = await getProvider(input.projectId);
-  const [created] = await db
-    .insert(previewSession)
-    .values({
-      id,
-      projectId: input.projectId,
-      source: input.source ?? 'github',
-      owner: resolved.owner,
-      repo: resolved.repo,
-      branch: input.branch ?? `preview/${id}`,
-      status: 'starting',
-      provider,
-      requestedBy: input.requestedBy,
-      commitAuthorName: input.commitAuthorName,
-      commitAuthorEmail: input.commitAuthorEmail,
-    })
-    .returning();
-
-  try {
-    await client.notify('cp_preview', '');
-  } catch {
-    // supervisor also polls
-  }
-
-  return Response.json(publicSession(created), { status: 201, headers });
+  return Response.json(publicSession(result.session), {
+    status: result.created ? 201 : 200,
+    headers,
+  });
 };
 
 export const GET = async (request: Request) => {

@@ -1,8 +1,6 @@
-import { and, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
-import { db } from '@/db';
-import { previewMessage } from '@/db/schema';
 import { loadSessionForEdit, sessionCorsHeaders } from '@/lib/session-auth';
+import { hasInFlightMessage } from '@/lib/session-inflight';
 import { restoreFiles } from '@/preview/restore-files';
 import { commitAndPush, repoDir } from '@/worker/git';
 
@@ -37,17 +35,7 @@ export const POST = async (
     return Response.json({ error: 'A file path is required.' }, { status: 400, headers });
   }
 
-  const [inFlight] = await db
-    .select({ id: previewMessage.id })
-    .from(previewMessage)
-    .where(
-      and(
-        eq(previewMessage.sessionId, session.id),
-        inArray(previewMessage.status, ['queued', 'running'])
-      )
-    )
-    .limit(1);
-  if (inFlight) {
+  if (await hasInFlightMessage(session.id)) {
     return Response.json(
       { error: 'The AI is still working on a request. Wait for it to finish, then revert.' },
       { status: 409, headers }

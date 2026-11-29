@@ -62,8 +62,37 @@ Endpoints accept either an `x-api-key` header (server-to-server) or a Bearer edi
 | POST | `/api/v1/sessions/:id/messages` | Send a chat message (queues an AI edit turn) |
 | GET | `/api/v1/sessions/:id/events` | SSE stream of status / chat / commit events (resumable via `Last-Event-ID`) |
 | POST | `/api/v1/sessions/:id/heartbeat` | Keep the session alive |
+| POST | `/api/mcp` | MCP endpoint (Streamable HTTP, OAuth bearer) — see *MCP connector* |
+| GET | `/.well-known/oauth-authorization-server`, `/.well-known/oauth-protected-resource` | OAuth discovery for the connector |
+| GET/POST | `/mcp/oauth/{authorize,callback,token,register}` | OAuth 2.1 server for the connector |
 
 Session statuses: `starting → installing → ready` (live); `paused` when idle-parked; `needs_config` when the site folder can't be resolved; plus `failed`, `closed`, `published`, `expired`.
+
+## MCP connector (Claude.ai / ChatGPT)
+
+Pilot is also a remote MCP server. A hub user adds `https://pilot.alisamadii.com/api/mcp` as a custom connector (Claude: Settings → Connectors → Add custom connector; ChatGPT: chatgpt.com/plugins → Add custom MCP server), signs in through the Client Hub, and can then say "edit my site": the host AI opens a live preview (rendered in the chat as an MCP App), edits the workspace clone directly through file tools (HMR shows every change live), and publishes when told to. **No Gemini / provider API key is used on this path** — the host model is the only AI; pilot boots the dev server, guards paths, verifies each write against the running site, commits, and publishes.
+
+Tools: `list_projects`, `open_preview`, `get_preview_status`, `get_site_overview`, `list_files`, `read_file`, `search_files`, `edit_file`, `write_files`, `replace_in_files`, `list_changes`, `revert_files`, `publish`, `close_preview`. Every write is one verified commit on the session branch (forbidden paths refused, JSON validity + dev-server 5xx probe, auto-revert on failure) and shows up in the hub transcript as "Edited from <client>: …".
+
+### OAuth
+
+Pilot is the OAuth 2.1 authorization server (RFC 8414 metadata at `/.well-known/oauth-authorization-server`, protected-resource metadata at `/.well-known/oauth-protected-resource[/api/mcp]`, DCR at `/mcp/oauth/register`, PKCE S256, rotating refresh tokens). Identity comes from the hub: `/mcp/oauth/authorize` bounces the browser to `{HUB_URL}/mcp/authorize`, the hub signs the user in and redirects back to `/mcp/oauth/callback` with a signed grant. Tables: `mcp_oauth_*` (all secrets hashed).
+
+### Hub contract
+
+All three use the edit-token HMAC scheme (`base64url(payload).base64url(hmacSHA256)`, shared `EDIT_TOKEN_SECRET`) with a `scope` claim.
+
+| Hub endpoint | Direction | Contract |
+| --- | --- | --- |
+| `GET /mcp/authorize?return_to=&state=&client_name=` | browser | Requires login + consent. `return_to` must be `${CONTENT_PILOT_URL}/mcp/oauth/callback`. Approve → `302 {return_to}?state=<state>&grant=<token>` with payload `{ scope:"mcp-grant", sub, email?, name?, nonce:<state>, exp: now+300 }`. Deny → `…?state=<state>&error=access_denied`. |
+| `POST /api/mcp/projects` | pilot → hub, `Authorization: Bearer <{scope:"mcp-hub", sub, exp}>` | `{ projects: [{ id, name, owner, repo, source:"github"\|"upload", branch?, commitAuthorName?, commitAuthorEmail?, websiteUrl?, canPublish }] }` — the projects `sub` may edit (access + `ai-chat` feature). |
+| `POST /api/mcp/publish` `{ projectId, sessionId }` | pilot → hub, same bearer | Runs the hub's publish as `sub` (Netlify precondition, pilot publish API, close, deploy / branch cleanup) → `{ merged, sha, netlify }` or `{ error, code: "needs_netlify"\|"merge_conflict"\|"busy"\|"forbidden" }`. |
+
+Env: `HUB_URL`, `MCP_PUBLIC_URL` (defaults to `BETTER_AUTH_URL`), optional `PREVIEW_FRAME_ANCESTORS`, `MCP_EXTRA_REDIRECT_URIS`. Previews send `Content-Security-Policy: frame-ancestors` allowing the hub, Claude (`<sha256(mcpUrl)[0:32]>.claudemcpcontent.com`, logged at supervisor start) and ChatGPT sandboxes.
+
+Local testing without the hub: `pnpm exec tsx scripts/mcp-stub-hub.ts` (needs `HUB_URL=http://127.0.0.1:3999` and `CONTENT_PILOT_API_KEY`), then `pnpm exec tsx scripts/mcp-e2e.ts` runs discovery → DCR → authorize → tokens → every tool → publish against a real workspace. `npx @modelcontextprotocol/inspector` also works (loopback redirects are allowed).
+
+Host notes: ChatGPT embeds the preview iframe for custom servers. Claude.ai renders the app for custom connectors, but embedded third-party sites are enabled only for some organizations and Claude Desktop ignores `frameDomains` today — the app then shows a status card with an "Open preview" button instead of the iframe.
 
 ## License
 
