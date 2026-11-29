@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { openHmacToken } from '../lib/hmac-token';
-import { fetchHubProjects, HubError, hubPublish, isHubConfigured, signHubToken } from './hub-client';
+import { describeExcluded, fetchHubProjects, HubError, hubPublish, isHubConfigured, signHubToken } from './hub-client';
 
 // Pilot → hub contract (Portfolio apps/api /api/pilot/mcp/*), with a fake fetch.
 
@@ -49,9 +49,10 @@ test('fetchHubProjects posts to the API origin with a bearer and validates the s
       ],
     },
   }));
-  const projects = await fetchHubProjects('user_1', fetchImpl);
-  assert.equal(projects.length, 1);
-  assert.equal(projects[0].id, P1);
+  const list = await fetchHubProjects('user_1', fetchImpl);
+  assert.equal(list.projects.length, 1);
+  assert.equal(list.projects[0].id, P1);
+  assert.deepEqual(list.excluded, [], 'older hubs omit excluded');
   assert.equal(calls[0].url, 'https://api.example.com/api/pilot/mcp/projects');
   assert.equal(calls[0].init.method, 'POST');
   assert.match(String(new Headers(calls[0].init.headers).get('authorization')), /^Bearer .+\..+$/);
@@ -98,4 +99,31 @@ test('an unreachable hub surfaces as a HubError the model can relay', async () =
   await assert.rejects(fetchHubProjects('u', dead), (e: unknown) => e instanceof HubError && e.code === 'not_configured');
   process.env.HUB_API_URL = saved;
   process.env.HUB_URL = savedWeb;
+});
+
+test('fetchHubProjects keeps the excluded websites and their reasons', async () => {
+  const P2 = '22222222-2222-4222-8222-222222222222';
+  const { fetchImpl } = fakeFetch(() => ({
+    status: 200,
+    body: {
+      projects: [],
+      excluded: [
+        { id: P1, name: 'dad-portfolio', reason: 'plan', plan: 'Free' },
+        { id: P2, name: 'Shop', reason: 'role' },
+      ],
+    },
+  }));
+  const list = await fetchHubProjects('u', fetchImpl);
+  assert.equal(list.projects.length, 0);
+  assert.deepEqual(list.excluded.map((p) => [p.name, p.reason, p.plan]), [
+    ['dad-portfolio', 'plan', 'Free'],
+    ['Shop', 'role', ''],
+  ]);
+  assert.match(describeExcluded(list.excluded[0]), /dad-portfolio: AI editing isn't included in its Free plan/);
+  assert.match(describeExcluded(list.excluded[1]), /Shop: the user has view-only access/);
+  // An unknown reason is a contract break, not something to guess at.
+  await assert.rejects(
+    fetchHubProjects('u', fakeFetch(() => ({ status: 200, body: { projects: [], excluded: [{ id: P1, name: 'x', reason: 'weather' }] } })).fetchImpl),
+    /unexpected project list/
+  );
 });

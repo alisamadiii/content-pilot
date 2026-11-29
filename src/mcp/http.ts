@@ -65,6 +65,35 @@ export const unauthorizedResponse = (origin: string | null, error: 'invalid_toke
     }
   );
 
+/** First JSON-RPC payload in a JSON or SSE response body, or null. */
+export const firstJsonRpcPayload = (text: string): { result?: unknown; error?: unknown } | null => {
+  const raw = text.startsWith('{')
+    ? text
+    : (text.split('\n').find((line) => line.startsWith('data: '))?.slice(6) ?? '');
+  try {
+    return raw ? (JSON.parse(raw) as { result?: unknown; error?: unknown }) : null;
+  } catch {
+    return null;
+  }
+};
+
+/** ` tool=<name> isError=<bool>` (+ ` n=<projects>` for list_projects) so the container log says what the model got. */
+export const toolCallNote = (body: unknown, responseText: string): string => {
+  const params = (body as { params?: { name?: unknown } } | undefined)?.params;
+  const name = typeof params?.name === 'string' ? params.name : '-';
+  const payload = firstJsonRpcPayload(responseText);
+  const result = payload?.result as
+    | { isError?: boolean; structuredContent?: { projects?: unknown[]; reason?: unknown } }
+    | undefined;
+  let note = ` tool=${name} isError=${payload?.error ? 'rpc' : Boolean(result?.isError)}`;
+  if (name === 'list_projects' && result?.structuredContent) {
+    const sc = result.structuredContent;
+    note += ` n=${Array.isArray(sc.projects) ? sc.projects.length : '?'}`;
+    if (typeof sc.reason === 'string') note += ` reason=${sc.reason}`;
+  }
+  return note;
+};
+
 const describe = (request: Request, status: number, note: string, body?: unknown) => {
   const ua = (request.headers.get('user-agent') ?? '-').slice(0, 60);
   const accept = request.headers.get('accept') ?? '-';
@@ -127,6 +156,9 @@ export const handleMcpPost = async (request: Request, deps: McpHttpDeps): Promis
   }
   if (response.status < 400 && (method === 'resources/read' || method === 'tools/list')) {
     note += ` bytes=${(await response.clone().text().catch(() => '')).length}`;
+  }
+  if (response.status < 400 && method === 'tools/call') {
+    note += toolCallNote(parsedBody, await response.clone().text().catch(() => ''));
   }
   if (response.status >= 400) {
     const reply = await response.clone().text().catch(() => '');

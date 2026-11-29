@@ -15,7 +15,7 @@ import { git, repoDir } from '@/worker/git';
 import { type McpAuthContext, projectFromGrant } from '../auth-context';
 import { loadSessionForMcp, touchActivity } from '../session-access';
 import { appOnlyMeta, uiToolMeta } from './meta';
-import { refreshProjects } from './projects';
+import { emptyProjectsResult, refreshProjects } from './projects';
 import { EDITING_RULES } from './read';
 import { fail, ok, sessionIdSchema, short } from './shared';
 
@@ -94,11 +94,12 @@ export const registerPreviewTools = (server: McpServer, ctx: McpAuthContext) => 
       _meta: uiToolMeta(['model', 'app']),
     },
     async ({ projectId }) => {
-      const { projects } = await refreshProjects(ctx);
+      const refresh = await refreshProjects(ctx);
+      const { projects } = refresh;
+      if (!projects.length) return emptyProjectsResult(refresh, ctx.email);
       let project = projectId ? projects.find((p) => p.id === projectId) : null;
       if (!projectId) {
         if (projects.length === 1) project = projects[0];
-        else if (!projects.length) return fail('No websites are available for this account. Add a project in the Client Hub first.');
         else
           return fail(
             `Which website? Pass projectId. Options:\n${projects.map((p) => `- ${p.name}: ${p.id}`).join('\n')}`

@@ -21,7 +21,8 @@ export interface McpGrantPayload {
   /**
    * Projects the user ticked on the consent page. Absent = everything the
    * hub later lists for them; present = pilot never exposes anything else to
-   * the AI, even if the hub's list grows.
+   * the AI, even if the hub's list grows. Never empty: an empty allowlist
+   * would silently mean "nothing, forever", so such a grant is rejected.
    */
   projectIds?: string[];
   exp: number;
@@ -52,6 +53,7 @@ export const verifyMcpGrantToken = (
   if (payload.projectIds !== undefined) {
     if (
       !Array.isArray(payload.projectIds) ||
+      payload.projectIds.length === 0 ||
       payload.projectIds.length > MAX_GRANT_PROJECTS ||
       !payload.projectIds.every((id) => isProjectId(id))
     ) {

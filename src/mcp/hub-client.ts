@@ -63,13 +63,38 @@ const hubFetch = async (
   return { status: res.status, json };
 };
 
-const projectsResponse = z.object({ projects: grantProjectsSchema });
+/** A website the hub shows the user but keeps away from the connector, and why. */
+export const hubExcludedProjectSchema = z.object({
+  id: z.string().uuid(),
+  name: z.string().trim().min(1).max(200),
+  reason: z.enum(['role', 'plan']),
+  plan: z.string().max(100).default(''),
+});
+export type HubExcludedProject = z.infer<typeof hubExcludedProjectSchema>;
 
-/** The projects `sub` may edit through the connector, as the hub sees them right now. */
+const projectsResponse = z.object({
+  projects: grantProjectsSchema,
+  // Older hubs omit it.
+  excluded: z.array(hubExcludedProjectSchema).max(200).default([]),
+});
+
+export type HubProjectList = { projects: GrantProject[]; excluded: HubExcludedProject[] };
+
+/** One sentence per excluded website, mirroring the hub's consent page. */
+export const describeExcluded = (project: HubExcludedProject) =>
+  project.reason === 'plan'
+    ? `${project.name}: AI editing isn't included in its ${project.plan || 'current'} plan. Upgrade the website's plan in the Client Hub to enable it.`
+    : `${project.name}: the user has view-only access. The website's owner must grant content-editor access.`;
+
+/**
+ * The projects `sub` may edit through the connector, as the hub sees them
+ * right now, plus the visible websites it left out (role / plan) so the AI
+ * can explain an empty list.
+ */
 export const fetchHubProjects = async (
   sub: string,
   fetchImpl: typeof fetch = fetch
-): Promise<GrantProject[]> => {
+): Promise<HubProjectList> => {
   const { status, json } = await hubFetch('/api/pilot/mcp/projects', sub, {}, fetchImpl);
   if (status !== 200) {
     const message =
@@ -78,7 +103,7 @@ export const fetchHubProjects = async (
   }
   const parsed = projectsResponse.safeParse(json);
   if (!parsed.success) throw new HubError('The Client Hub returned an unexpected project list.');
-  return parsed.data.projects;
+  return parsed.data;
 };
 
 const publishResponse = z.object({

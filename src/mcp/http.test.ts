@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { McpAuthContext } from './auth-context';
-import { acceptsSse, frameMethod, handleMcpNotAllowed, handleMcpPost, handleMcpPreflight, isServerDiscover } from './http';
+import { acceptsSse, firstJsonRpcPayload, frameMethod, handleMcpNotAllowed, handleMcpPost, handleMcpPreflight, isServerDiscover, toolCallNote } from './http';
 
 // The HTTP contract both hosts depend on, exercised without Next or a
 // database: a fake token verifier and a tiny McpServer stand in for the real
@@ -214,4 +214,32 @@ test('the request log line names status, method, client, user-agent and accept',
   );
   assert.equal(lines.length, 1);
   assert.match(lines[0], /^\[mcp\] 200 tools\/list client=ChatGPT bytes=\d+ ua="openai-mcp\/1\.0\.0" accept="application\/json, text\/event-stream"$/);
+});
+
+test('tools/call log lines name the tool and whether it errored (SSE and JSON modes)', async () => {
+  const lines: string[] = [];
+  const call = (accept: string, text: string) =>
+    handleMcpPost(
+      new Request('https://pilot.example.com/api/mcp', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept, ...AUTH },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'echo', arguments: { text } } }),
+      }),
+      { ...deps, log: (l) => lines.push(l) }
+    );
+  await call('application/json, text/event-stream', 'hi');
+  await call('application/json', 'hi');
+  assert.match(lines[0], / tools\/call client=ChatGPT tool=echo isError=false /);
+  assert.match(lines[1], / tools\/call client=ChatGPT tool=echo isError=false /);
+});
+
+test('toolCallNote reports isError, and the project count + reason for list_projects', () => {
+  const body = { params: { name: 'list_projects' } };
+  const json = JSON.stringify({ jsonrpc: '2.0', id: 1, result: { isError: false, structuredContent: { projects: [{}, {}] } } });
+  assert.equal(toolCallNote(body, json), ' tool=list_projects isError=false n=2');
+  const sse = `event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', id: 1, result: { isError: true, structuredContent: { projects: [], reason: 'hub_unavailable' } } })}\n\n`;
+  assert.equal(toolCallNote(body, sse), ' tool=list_projects isError=true n=0 reason=hub_unavailable');
+  assert.equal(toolCallNote({ params: { name: 'x' } }, JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -32602, message: 'bad' } })), ' tool=x isError=rpc');
+  assert.equal(toolCallNote({}, 'garbage'), ' tool=- isError=false');
+  assert.equal(firstJsonRpcPayload(''), null);
 });

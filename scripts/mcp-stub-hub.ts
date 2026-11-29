@@ -85,7 +85,14 @@ createServer(async (req, res) => {
   if (req.method === 'POST' && url.pathname === '/api/pilot/mcp/projects') {
     const sub = bearerSub(req);
     if (!sub) return json(401, { error: 'unauthorized' });
-    return json(200, { projects: sub === USER.sub ? PROJECTS : [] });
+    return json(200, {
+      projects: sub === USER.sub ? PROJECTS : [],
+      // Mirrors the hub: visible websites the connector leaves out, with the reason.
+      excluded:
+        sub === USER.sub
+          ? []
+          : [{ id: '99999999-9999-4999-8999-999999999999', name: 'dad-portfolio', reason: 'plan', plan: 'Free' }],
+    });
   }
 
   if (req.method === 'POST' && url.pathname === '/api/pilot/mcp/publish') {

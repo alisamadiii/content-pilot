@@ -35,21 +35,30 @@ export const GET = async (request: Request) => {
   const consumed = await consumeAuthzRequest(state);
   if (!consumed) return deny('This sign-in was already used or has expired. Please try again.');
 
-  let projects: Awaited<ReturnType<typeof fetchHubProjects>> = [];
+  let projects: Awaited<ReturnType<typeof fetchHubProjects>>['projects'] = [];
+  let excluded = 0;
   try {
-    projects = await fetchHubProjects(grant.sub);
+    const list = await fetchHubProjects(grant.sub);
+    projects = list.projects;
+    excluded = list.excluded.length;
   } catch (error) {
     // The grant still goes through — list_projects refreshes from the hub later.
     console.error('[mcp-oauth] project snapshot failed', error);
   }
 
   const allowedProjectIds = grant.projectIds ?? null;
+  const granted = applyAllowlist(projects, allowedProjectIds);
+  console.log(
+    `[mcp-oauth] grant client=${consumed.clientId} sub=${grant.sub} hub=${projects.length} excluded=${excluded} allowlist=${
+      allowedProjectIds ? allowedProjectIds.length : 'all'
+    } granted=${granted.length}`
+  );
   const row = await createGrant({
     clientId: consumed.clientId,
     sub: grant.sub,
     email: grant.email ?? null,
     name: grant.name ?? null,
-    projects: applyAllowlist(projects, allowedProjectIds),
+    projects: granted,
     allowedProjectIds,
     scope: consumed.scope,
   });

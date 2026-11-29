@@ -57,7 +57,8 @@ test('projectIds allowlist is validated and de-duplicated', () => {
     verifyMcpGrantToken(signHmacToken({ ...valid, projectIds: [P1, P2, P1] }, SECRET), NONCE)?.projectIds,
     [P1, P2]
   );
-  assert.equal(verifyMcpGrantToken(signHmacToken({ ...valid, projectIds: [] }, SECRET), NONCE)?.projectIds?.length, 0);
+  // An empty allowlist would mean "no website, ever" — never accepted.
+  assert.equal(verifyMcpGrantToken(signHmacToken({ ...valid, projectIds: [] }, SECRET), NONCE), null);
   assert.equal(verifyMcpGrantToken(signHmacToken({ ...valid, projectIds: ['nope'] }, SECRET), NONCE), null);
   assert.equal(verifyMcpGrantToken(signHmacToken({ ...valid, projectIds: 'x' }, SECRET), NONCE), null);
   assert.equal('projectIds' in (verifyMcpGrantToken(signHmacToken(valid, SECRET), NONCE) ?? {}), false);
