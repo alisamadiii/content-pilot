@@ -94,6 +94,27 @@ Local testing without the hub: `pnpm exec tsx scripts/mcp-stub-hub.ts` (needs `H
 
 Host notes: ChatGPT embeds the preview iframe for custom servers. Claude.ai renders the app for custom connectors, but embedded third-party sites are enabled only for some organizations and Claude Desktop ignores `frameDomains` today — the app then shows a status card with an "Open preview" button instead of the iframe.
 
+### Host compatibility tests
+
+Claude.ai and ChatGPT each have quirks that only showed up live (see the
+comments in `src/mcp/http.ts` and `src/mcp/resources.ts`). They are pinned by
+unit tests so adding a third host cannot silently break the first two:
+
+| Suite | What it locks down |
+| --- | --- |
+| `src/mcp/http.test.ts` | 401 challenge, `server/discover` → `-32601`, JSON-only `Accept`, CORS, 405s, log line |
+| `src/mcp/host-sequences.test.ts` | replays each host's real connect sequence over HTTP; all steps must succeed |
+| `src/mcp/host-contract.test.ts` | per-host `_meta.ui` (domain, frame domains, ChatGPT aliases), resource size cap |
+| `src/mcp/server-contract.test.ts` | tool names, titles, all three annotations, which tools render the panel |
+| `src/mcp/app/bridge.test.ts` | the panel's MCP Apps handshake against a fake host |
+| `src/mcp/app/app-html.test.ts` | built panel: < 64 KB, no network loads, polls the app-only tool |
+| `src/mcp/hub-client.test.ts` | pilot → hub token, project list shape, publish error mapping |
+| `src/mcp/oauth/*.test.ts` | metadata, PKCE S256, redirect allowlist |
+
+Adding a host: give it a `hostKind` in `src/mcp/resources.ts`, add its redirect
+URI to `src/mcp/oauth/redirect-uri.ts`, capture its connect sequence from the
+`[mcp]` log, and add it to `HOSTS` in `host-sequences.test.ts`. Run `pnpm test`.
+
 ## License
 
 MIT

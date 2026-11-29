@@ -12,6 +12,7 @@
     "build:mcp-app": "node scripts/build-mcp-app.mjs",
     "predev": "node scripts/build-mcp-app.mjs",
     "pretypecheck": "node scripts/build-mcp-app.mjs",
+    "pretest": "node scripts/build-mcp-app.mjs",
     "preview": "tsx src/preview/index.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx src/db/migrate.ts",
