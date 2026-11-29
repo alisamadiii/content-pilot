@@ -6,11 +6,11 @@ import { isLiveExpiry, nowSeconds, openHmacToken, signHmacToken } from '../src/l
  * A stand-in for the Client Hub's three MCP endpoints, for local testing of
  * the connector without the Portfolio repo running:
  *   GET  /mcp/authorize?return_to&state  → auto-consents and redirects back with a signed grant
- *   POST /api/mcp/projects               → the project list for the user (STUB_PROJECTS json)
- *   POST /api/mcp/publish                → runs pilot's publish + close with the api key
+ *   POST /api/pilot/mcp/projects         → the project list for the user (STUB_PROJECTS json)
+ *   POST /api/pilot/mcp/publish          → runs pilot's publish + close with the api key
  *
  * Usage:
- *   HUB_URL=http://127.0.0.1:3999 in pilot's .env, then
+ *   HUB_URL=http://127.0.0.1:3999 and HUB_API_URL=http://127.0.0.1:3999 in pilot's .env, then
  *   CONTENT_PILOT_API_KEY=cp_… STUB_PROJECTS='[{"id":"<uuid>","name":"Demo","owner":"upload","repo":"demo","source":"upload"}]' \
  *     pnpm exec tsx scripts/mcp-stub-hub.ts
  */
@@ -77,13 +77,13 @@ createServer(async (req, res) => {
     return res.end();
   }
 
-  if (req.method === 'POST' && url.pathname === '/api/mcp/projects') {
+  if (req.method === 'POST' && url.pathname === '/api/pilot/mcp/projects') {
     const sub = bearerSub(req);
     if (!sub) return json(401, { error: 'unauthorized' });
     return json(200, { projects: sub === USER.sub ? PROJECTS : [] });
   }
 
-  if (req.method === 'POST' && url.pathname === '/api/mcp/publish') {
+  if (req.method === 'POST' && url.pathname === '/api/pilot/mcp/publish') {
     const sub = bearerSub(req);
     if (!sub) return json(401, { error: 'unauthorized' });
     const body = await readJson(req);

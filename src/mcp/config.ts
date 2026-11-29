@@ -6,7 +6,8 @@ import { createHash } from 'crypto';
  * connector can be pointed at a tunnel or staging host without code changes.
  *  - MCP_PUBLIC_URL: pilot's public origin (defaults to BETTER_AUTH_URL). The
  *    MCP endpoint users paste into Claude/ChatGPT is `<origin>/api/mcp`.
- *  - HUB_URL: the Client Hub origin (authorize bounce, projects, publish).
+ *  - HUB_URL: the Client Hub web origin (OAuth consent bounce).
+ *  - HUB_API_URL: the hub's API origin for projects/publish (defaults to HUB_URL).
  */
 const trimSlash = (url: string) => url.replace(/\/+$/, '');
 
@@ -16,7 +17,11 @@ export const mcpPublicUrl = () =>
 /** The exact MCP server URL — also the OAuth `resource` indicator. */
 export const mcpServerUrl = () => `${mcpPublicUrl()}/api/mcp`;
 
+/** The Client Hub's web origin: OAuth consent bounce + preview frame-ancestors. */
 export const hubUrl = () => trimSlash(process.env.HUB_URL || '');
+
+/** The hub's API origin for server-to-server calls (projects, publish); defaults to HUB_URL. */
+export const hubApiUrl = () => trimSlash(process.env.HUB_API_URL || process.env.HUB_URL || '');
 
 export const mcpConfig = {
   accessTokenTtlSec: Number(process.env.MCP_ACCESS_TOKEN_TTL_SECONDS) || 3600,
@@ -24,7 +29,7 @@ export const mcpConfig = {
   codeTtlSec: 300,
   authzRequestTtlSec: 600,
   /** Hub round trips (projects, publish) time out after this. */
-  hubTimeoutMs: Number(process.env.MCP_HUB_TIMEOUT_MS) || 60_000,
+  hubTimeoutMs: Number(process.env.MCP_HUB_TIMEOUT_MS) || 120_000,
 };
 
 export const OAUTH_PATHS = {

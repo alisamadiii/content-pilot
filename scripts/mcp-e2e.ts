@@ -14,6 +14,13 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
  * publish squashes into main. Exits non-zero on the first failed assertion.
  *
  *   pnpm exec tsx scripts/mcp-e2e.ts [projectId]
+ *
+ * Against the REAL hub (consent page needs a browser login) run it in two
+ * halves: `E2E_MANUAL_AUTH=1` prints the authorize URL and writes the PKCE
+ * state to .e2e-auth.json; open the URL in a signed-in browser, approve, and
+ * copy the `code` from the final redirect; then `E2E_CODE=<code>` resumes with
+ * the token exchange and the tool run. Set E2E_SKIP_PUBLISH=1 to stop before
+ * publishing (e.g. when the project would really deploy).
  */
 const PILOT = (process.env.MCP_PUBLIC_URL || 'http://localhost:3010').replace(/\/+$/, '');
 const MCP = `${PILOT}/api/mcp`;
@@ -106,67 +113,97 @@ const main = async () => {
   authz.searchParams.set('state', 'client-state-xyz');
   authz.searchParams.set('scope', 'offline_access');
   authz.searchParams.set('resource', MCP);
-  res = await fetch(authz, { redirect: 'manual' });
-  const hubUrl = location(res);
-  assert.match(hubUrl, /\/mcp\/authorize\?return_to=/);
-  pass(`bounced to hub: ${hubUrl.slice(0, 60)}…`);
-  res = await fetch(hubUrl, { redirect: 'manual' });
-  const callbackUrl = location(res);
-  assert.match(callbackUrl, /\/mcp\/oauth\/callback\?state=.+&grant=/);
-  res = await fetch(callbackUrl, { redirect: 'manual' });
-  const final = new URL(location(res));
-  assert.equal(final.origin + final.pathname, 'http://127.0.0.1:51234/callback');
-  assert.equal(final.searchParams.get('state'), 'client-state-xyz');
-  assert.equal(final.searchParams.get('iss'), asMeta.issuer);
-  const code = final.searchParams.get('code')!;
-  pass(`code issued (${code.slice(0, 12)}…), iss + state echoed`);
-  res = await fetch(callbackUrl, { redirect: 'manual' });
-  assert.match(location(res), /error=access_denied/);
-  pass('replaying the callback is refused');
-
-  // ------------------------------------------------------------ tokens
-  step('Token exchange + refresh rotation');
-  const tokenReq = (body: Record<string, string>) =>
-    fetch(asMeta.token_endpoint, {
+  const authFile = new URL('../.e2e-auth.json', import.meta.url);
+  if (process.env.E2E_MANUAL_AUTH) {
+    const { writeFileSync } = await import('node:fs');
+    writeFileSync(authFile, JSON.stringify({ clientId: client.client_id, verifier, authorize: authz.toString() }, null, 2));
+    console.log(`\nOpen this in a browser signed in to the hub, approve, then copy the code from the final redirect URL:\n${authz}\n\nThen: E2E_CODE=<code> pnpm exec tsx scripts/mcp-e2e.ts ${PROJECT_ID}`);
+    return;
+  }
+  let access: string;
+  if (process.env.E2E_CODE) {
+    step('Token exchange with the browser-approved code');
+    const { readFileSync } = await import('node:fs');
+    const saved = JSON.parse(readFileSync(authFile, 'utf8')) as { clientId: string; verifier: string };
+    res = await fetch(asMeta.token_endpoint, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams(body),
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        code: process.env.E2E_CODE,
+        client_id: saved.clientId,
+        code_verifier: saved.verifier,
+        redirect_uri: 'http://127.0.0.1:51234/callback',
+        resource: MCP,
+      }),
     });
-  res = await tokenReq({ grant_type: 'authorization_code', code, client_id: client.client_id, code_verifier: 'wrong-verifier-wrong-verifier-wrong-verifier-123', redirect_uri: 'http://127.0.0.1:51234/callback' });
-  assert.equal(res.status, 400);
-  pass('wrong PKCE verifier refused (and the code is now spent)');
-  // Codes are single-use even on failure; run the flow again for a good exchange.
-  res = await fetch(authz, { redirect: 'manual' });
-  res = await fetch(location(res), { redirect: 'manual' });
-  res = await fetch(location(res), { redirect: 'manual' });
-  const code2 = new URL(location(res)).searchParams.get('code')!;
-  res = await tokenReq({ grant_type: 'authorization_code', code: code2, client_id: client.client_id, code_verifier: verifier, redirect_uri: 'http://127.0.0.1:51234/callback', resource: MCP });
-  let tokens = await expectJson(res, 200);
-  assert.equal(tokens.token_type, 'Bearer');
-  assert.ok(tokens.refresh_token);
-  pass(`access token (expires_in ${tokens.expires_in}s) + refresh token`);
-  const firstRefresh = tokens.refresh_token;
-  res = await tokenReq({ grant_type: 'refresh_token', refresh_token: firstRefresh, client_id: client.client_id });
-  tokens = await expectJson(res, 200);
-  pass('refresh rotated');
-  res = await tokenReq({ grant_type: 'refresh_token', refresh_token: firstRefresh, client_id: client.client_id });
-  assert.equal(res.status, 400);
-  assert.equal((await res.json()).error, 'invalid_grant');
-  pass('reusing the spent refresh token → invalid_grant (family revoked)');
-  res = await tokenReq({ grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: client.client_id });
-  assert.equal(res.status, 400, 'the live token in the revoked family must die too');
-  pass('family revocation confirmed; re-authorizing for a clean token');
-  res = await fetch(authz, { redirect: 'manual' });
-  res = await fetch(location(res), { redirect: 'manual' });
-  res = await fetch(location(res), { redirect: 'manual' });
-  const code3 = new URL(location(res)).searchParams.get('code')!;
-  res = await tokenReq({ grant_type: 'authorization_code', code: code3, client_id: client.client_id, code_verifier: verifier, redirect_uri: 'http://127.0.0.1:51234/callback' });
-  tokens = await res.json();
-  const access = tokens.access_token as string;
-  res = await fetch(MCP, { method: 'POST', headers: { authorization: 'Bearer mcp_at_bogus', 'content-type': 'application/json' }, body: '{}' });
-  assert.equal(res.status, 401);
-  assert.match(res.headers.get('www-authenticate') ?? '', /error="invalid_token"/);
-  pass('bogus bearer → 401 invalid_token');
+    const tokens = await expectJson(res, 200);
+    access = tokens.access_token as string;
+    pass('tokens issued from the real hub grant');
+  } else {
+    res = await fetch(authz, { redirect: 'manual' });
+    const hubUrl = location(res);
+    assert.match(hubUrl, /\/mcp\/authorize\?return_to=/);
+    pass(`bounced to hub: ${hubUrl.slice(0, 60)}…`);
+    res = await fetch(hubUrl, { redirect: 'manual' });
+    const callbackUrl = location(res);
+    assert.match(callbackUrl, /\/mcp\/oauth\/callback\?state=.+&grant=/);
+    res = await fetch(callbackUrl, { redirect: 'manual' });
+    const final = new URL(location(res));
+    assert.equal(final.origin + final.pathname, 'http://127.0.0.1:51234/callback');
+    assert.equal(final.searchParams.get('state'), 'client-state-xyz');
+    assert.equal(final.searchParams.get('iss'), asMeta.issuer);
+    const code = final.searchParams.get('code')!;
+    pass(`code issued (${code.slice(0, 12)}…), iss + state echoed`);
+    res = await fetch(callbackUrl, { redirect: 'manual' });
+    assert.match(location(res), /error=access_denied/);
+    pass('replaying the callback is refused');
+
+    // ------------------------------------------------------------ tokens
+    step('Token exchange + refresh rotation');
+    const tokenReq = (body: Record<string, string>) =>
+      fetch(asMeta.token_endpoint, {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams(body),
+      });
+    res = await tokenReq({ grant_type: 'authorization_code', code, client_id: client.client_id, code_verifier: 'wrong-verifier-wrong-verifier-wrong-verifier-123', redirect_uri: 'http://127.0.0.1:51234/callback' });
+    assert.equal(res.status, 400);
+    pass('wrong PKCE verifier refused (and the code is now spent)');
+    // Codes are single-use even on failure; run the flow again for a good exchange.
+    res = await fetch(authz, { redirect: 'manual' });
+    res = await fetch(location(res), { redirect: 'manual' });
+    res = await fetch(location(res), { redirect: 'manual' });
+    const code2 = new URL(location(res)).searchParams.get('code')!;
+    res = await tokenReq({ grant_type: 'authorization_code', code: code2, client_id: client.client_id, code_verifier: verifier, redirect_uri: 'http://127.0.0.1:51234/callback', resource: MCP });
+    let tokens = await expectJson(res, 200);
+    assert.equal(tokens.token_type, 'Bearer');
+    assert.ok(tokens.refresh_token);
+    pass(`access token (expires_in ${tokens.expires_in}s) + refresh token`);
+    const firstRefresh = tokens.refresh_token;
+    res = await tokenReq({ grant_type: 'refresh_token', refresh_token: firstRefresh, client_id: client.client_id });
+    tokens = await expectJson(res, 200);
+    pass('refresh rotated');
+    res = await tokenReq({ grant_type: 'refresh_token', refresh_token: firstRefresh, client_id: client.client_id });
+    assert.equal(res.status, 400);
+    assert.equal((await res.json()).error, 'invalid_grant');
+    pass('reusing the spent refresh token → invalid_grant (family revoked)');
+    res = await tokenReq({ grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: client.client_id });
+    assert.equal(res.status, 400, 'the live token in the revoked family must die too');
+    pass('family revocation confirmed; re-authorizing for a clean token');
+    res = await fetch(authz, { redirect: 'manual' });
+    res = await fetch(location(res), { redirect: 'manual' });
+    res = await fetch(location(res), { redirect: 'manual' });
+    const code3 = new URL(location(res)).searchParams.get('code')!;
+    res = await tokenReq({ grant_type: 'authorization_code', code: code3, client_id: client.client_id, code_verifier: verifier, redirect_uri: 'http://127.0.0.1:51234/callback' });
+    tokens = await res.json();
+    res = await fetch(MCP, { method: 'POST', headers: { authorization: 'Bearer mcp_at_bogus', 'content-type': 'application/json' }, body: '{}' });
+    assert.equal(res.status, 401);
+    assert.match(res.headers.get('www-authenticate') ?? '', /error="invalid_token"/);
+    pass('bogus bearer → 401 invalid_token');
+
+    access = tokens.access_token as string;
+  }
 
   // ------------------------------------------------------------ MCP client
   step('MCP handshake');
@@ -312,7 +349,28 @@ const main = async () => {
   assert.equal(sc(r).canPublish, true);
   pass('status: 1 unpublished change, canPublish');
 
-  step('publish (via stub hub)');
+  if (process.env.E2E_SKIP_PUBLISH) {
+    await call('close_preview', { sessionId });
+    await mcp.close();
+    console.log('\n✅ E2E passed (publish skipped)');
+    return;
+  }
+  step('publish (via hub)');
+  const expectedCode = process.env.E2E_EXPECT_PUBLISH_CODE;
+  if (expectedCode) {
+    // Real hub with a project that cannot publish yet (e.g. no Netlify): the
+    // hub must refuse BEFORE squashing and pilot must relay the code.
+    r = await call('publish', { sessionId, confirm: true }, true);
+    assert.equal(sc(r).code, expectedCode, text(r));
+    pass(`publish refused as expected (${expectedCode}): ${text(r)}`);
+    r = await call('get_preview_status', { sessionId });
+    assert.equal(sc(r).status, 'ready', 'session must survive a refused publish');
+    assert.equal(sc(r).changedFiles.length, 1, 'edits must survive a refused publish');
+    await call('close_preview', { sessionId });
+    await mcp.close();
+    console.log('\n✅ E2E passed (publish refused by the hub as expected)');
+    return;
+  }
   r = await call('publish', { sessionId, confirm: true });
   assert.equal(sc(r).status, 'published');
   assert.equal(sc(r).merged, true, text(r));

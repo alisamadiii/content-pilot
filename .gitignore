@@ -7,3 +7,4 @@ workspace/
 tsconfig.tsbuildinfo
 src/mcp/app/generated/
 .playwright-mcp/
+.e2e-auth.json

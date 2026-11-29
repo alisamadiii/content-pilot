@@ -36,7 +36,7 @@ export const registerPublishTools = (server: McpServer, ctx: McpAuthContext) => 
       if (!project.canPublish) {
         return fail('Publishing is not enabled for this website on this account. The owner can publish from the Client Hub.');
       }
-      if (!isHubConfigured()) return fail('Publishing is not configured on this server (HUB_URL).');
+      if (!isHubConfigured()) return fail('Publishing is not configured on this server (HUB_URL / HUB_API_URL).');
       return withProjectLock(session.projectId ?? session.id, async () => {
         if (await hasInFlightMessage(session.id)) return fail(IN_FLIGHT_MESSAGE);
         let result;

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { nowSeconds, signHmacToken } from '@/lib/hmac-token';
 import { type GrantProject, grantProjectsSchema } from './auth-context';
-import { hubUrl, mcpConfig } from './config';
+import { hubApiUrl, hubUrl, mcpConfig } from './config';
 
 /**
  * Pilot → hub calls on behalf of a connected hub user. Authenticated with a
@@ -9,9 +9,10 @@ import { hubUrl, mcpConfig } from './config';
  * as every other hub ↔ pilot token) carrying the user's `sub`; the hub
  * evaluates project access and publish preconditions as that user.
  *
- * Contract (hub side, Portfolio repo):
- *   POST {HUB_URL}/api/mcp/projects → { projects: GrantProject[] }
- *   POST {HUB_URL}/api/mcp/publish  { projectId, sessionId } → { merged, sha, netlify } | { error, code }
+ * Contract (hub side, Portfolio repo — apps/api):
+ *   POST {HUB_API_URL}/api/pilot/mcp/projects → { projects: GrantProject[] }
+ *   POST {HUB_API_URL}/api/pilot/mcp/publish  { projectId, sessionId } → { merged, sha, netlify } | { error, code }
+ * HUB_URL (the web origin) only hosts the consent bounce; HUB_API_URL defaults to it.
  */
 export class HubError extends Error {
   constructor(
@@ -29,7 +30,8 @@ export const signHubToken = (sub: string, ttlSeconds = 60) => {
   return signHmacToken({ scope: 'mcp-hub', sub, exp: nowSeconds() + ttlSeconds }, secret);
 };
 
-export const isHubConfigured = () => Boolean(hubUrl() && process.env.EDIT_TOKEN_SECRET);
+export const isHubConfigured = () =>
+  Boolean(hubUrl() && hubApiUrl() && process.env.EDIT_TOKEN_SECRET);
 
 const hubFetch = async (
   path: string,
@@ -37,8 +39,8 @@ const hubFetch = async (
   body: unknown,
   fetchImpl: typeof fetch = fetch
 ): Promise<{ status: number; json: unknown }> => {
-  const base = hubUrl();
-  if (!base) throw new HubError('HUB_URL is not configured.', 'not_configured');
+  const base = hubApiUrl();
+  if (!base) throw new HubError('HUB_URL / HUB_API_URL is not configured.', 'not_configured');
   let res: Response;
   try {
     res = await fetchImpl(`${base}${path}`, {
@@ -68,7 +70,7 @@ export const fetchHubProjects = async (
   sub: string,
   fetchImpl: typeof fetch = fetch
 ): Promise<GrantProject[]> => {
-  const { status, json } = await hubFetch('/api/mcp/projects', sub, {}, fetchImpl);
+  const { status, json } = await hubFetch('/api/pilot/mcp/projects', sub, {}, fetchImpl);
   if (status !== 200) {
     const message =
       (json as { error?: string } | null)?.error ?? `The Client Hub answered ${status}.`;
@@ -103,7 +105,7 @@ export const hubPublish = async (
   input: { projectId: string; sessionId: string },
   fetchImpl: typeof fetch = fetch
 ): Promise<HubPublishResult> => {
-  const { status, json } = await hubFetch('/api/mcp/publish', sub, input, fetchImpl);
+  const { status, json } = await hubFetch('/api/pilot/mcp/publish', sub, input, fetchImpl);
   if (status === 200) {
     const parsed = publishResponse.safeParse(json);
     if (!parsed.success) throw new HubError('The Client Hub returned an unexpected publish result.');

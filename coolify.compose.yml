@@ -21,6 +21,7 @@ services:
       # MCP connector: hub origin for OAuth bounce / projects / publish, and
       # pilot's public origin as users paste it into Claude/ChatGPT.
       - HUB_URL=${HUB_URL}
+      - HUB_API_URL=${HUB_API_URL}
       - MCP_PUBLIC_URL=https://pilot.alisamadii.com
       - WORKSPACE_DIR=/data/workspace
       - POLL_INTERVAL_MS=300000
