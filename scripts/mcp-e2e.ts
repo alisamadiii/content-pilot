@@ -205,6 +205,13 @@ const main = async () => {
     access = tokens.access_token as string;
   }
 
+  if (process.env.E2E_PRINT_TOKEN) {
+    const { writeFileSync } = await import('node:fs');
+    writeFileSync(process.env.E2E_PRINT_TOKEN, access);
+    console.log(`access token written to ${process.env.E2E_PRINT_TOKEN}`);
+    return;
+  }
+
   // ------------------------------------------------------------ MCP client
   step('MCP handshake');
   const mcp = new Client({ name: 'e2e', version: '1.0.0' });

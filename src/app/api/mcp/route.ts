@@ -26,16 +26,46 @@ const unauthorized = (origin: string | null, error: 'invalid_token' | null) =>
     }
   );
 
+/** One line per MCP request in the server log: who called, with what, and how it went. */
+const logRequest = (request: Request, status: number, note: string, body?: unknown) => {
+  const ua = (request.headers.get('user-agent') ?? '-').slice(0, 60);
+  const accept = request.headers.get('accept') ?? '-';
+  const method =
+    body && typeof body === 'object' && 'method' in body ? String((body as { method: unknown }).method) : '-';
+  console.log(`[mcp] ${status} ${method} ${note} ua="${ua}" accept="${accept}"`);
+};
+
 export const POST = async (request: Request) => {
   const origin = request.headers.get('origin');
   const match = /^Bearer\s+(.+)$/i.exec(request.headers.get('authorization') ?? '');
   const token = match?.[1]?.trim();
-  if (!token) return unauthorized(origin, null);
+  if (!token) {
+    logRequest(request, 401, 'no-token');
+    return unauthorized(origin, null);
+  }
   const ctx = await verifyAccessToken(token);
-  if (!ctx) return unauthorized(origin, 'invalid_token');
+  if (!ctx) {
+    logRequest(request, 401, 'bad-token');
+    return unauthorized(origin, 'invalid_token');
+  }
+
+  // Streamable HTTP wants `Accept: application/json, text/event-stream`. Some
+  // hosts send JSON-only; rather than 406 them, answer in plain JSON (one
+  // response per request anyway in stateless mode).
+  const accept = request.headers.get('accept') ?? '';
+  const jsonOnly = !accept.includes('text/event-stream');
+  const upstream = jsonOnly
+    ? new Request(request.url, {
+        method: request.method,
+        headers: new Headers([...request.headers.entries(), ['accept', 'application/json, text/event-stream']]),
+      })
+    : request;
 
   const server = createMcpServer(ctx);
-  const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+  const transport = new WebStandardStreamableHTTPServerTransport({
+    sessionIdGenerator: undefined,
+    enableJsonResponse: jsonOnly,
+  });
   await server.connect(transport);
   const authInfo: AuthInfo = {
     token,
@@ -45,7 +75,10 @@ export const POST = async (request: Request) => {
     resource: new URL(mcpServerUrl()),
     extra: { grantId: ctx.grantId, sub: ctx.sub },
   };
-  const response = await transport.handleRequest(request, { authInfo });
+  // Read the body once for the log line; hand the parsed copy to the transport.
+  const parsedBody = await request.json().catch(() => undefined);
+  const response = await transport.handleRequest(upstream, { authInfo, parsedBody });
+  logRequest(request, response.status, `client=${ctx.clientName}`, parsedBody);
   return withCors(response, origin);
 };
 
