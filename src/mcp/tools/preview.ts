@@ -90,7 +90,7 @@ export const registerPreviewTools = (server: McpServer, ctx: McpAuthContext) => 
           .optional()
           .describe('From list_projects. Optional when the user has exactly one website.'),
       },
-      annotations: { destructiveHint: false, openWorldHint: false },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       _meta: uiToolMeta(['model', 'app']),
     },
     async ({ projectId }) => {
@@ -197,7 +197,7 @@ export const registerPreviewTools = (server: McpServer, ctx: McpAuthContext) => 
       description:
         'Current state of a preview session: status (starting/installing/ready/paused/…), preview URL, files changed since the live site, recent commits, and whether a Client Hub chat edit is in flight. Poll this every ~5 seconds after open_preview until status is "ready"; no need to call it after edits.',
       inputSchema: { sessionId: sessionIdSchema },
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },
     ({ sessionId }) => statusHandler({ sessionId })
   );
@@ -213,7 +213,7 @@ export const registerPreviewTools = (server: McpServer, ctx: McpAuthContext) => 
         sessionId: sessionIdSchema,
         heartbeat: z.boolean().optional().describe('True while the user is looking at the panel.'),
       },
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       _meta: appOnlyMeta(),
     },
     statusHandler
@@ -229,7 +229,7 @@ export const registerPreviewTools = (server: McpServer, ctx: McpAuthContext) => 
         sessionId: sessionIdSchema,
         discard: z.boolean().optional().describe('Also throw away the unpublished edits.'),
       },
-      annotations: { destructiveHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     },
     async ({ sessionId, discard }) => {
       const access = await loadSessionForMcp(ctx, sessionId);

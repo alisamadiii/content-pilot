@@ -48,7 +48,7 @@ export const registerReadTools = (server: McpServer, ctx: McpAuthContext) => {
       description:
         'Framework, page routes → source files, components, CMS data files, image folders and developer notes for the site, plus the editing rules you must follow. Call once per session before editing.',
       inputSchema: { sessionId: sessionIdSchema },
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },
     async ({ sessionId }) => {
       const opened = await openSessionDir(ctx, sessionId);
@@ -80,7 +80,7 @@ export const registerReadTools = (server: McpServer, ctx: McpAuthContext) => {
         glob: z.string().max(100).optional().describe('Glob relative to dir: * ** ?'),
         limit: z.number().int().min(1).max(MAX_LIST_FILES).optional(),
       },
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },
     async ({ sessionId, dir, glob, limit }) => {
       const opened = await openSessionDir(ctx, sessionId);
@@ -109,7 +109,7 @@ export const registerReadTools = (server: McpServer, ctx: McpAuthContext) => {
         startLine: z.number().int().min(1).optional(),
         endLine: z.number().int().min(1).optional(),
       },
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },
     async ({ sessionId, path, startLine, endLine }) => {
       const opened = await openSessionDir(ctx, sessionId);
@@ -137,7 +137,7 @@ export const registerReadTools = (server: McpServer, ctx: McpAuthContext) => {
         include: z.array(z.string().max(300)).max(10).optional().describe('Limit to these folders/files.'),
         maxResults: z.number().int().min(1).max(MAX_SEARCH_HITS).optional(),
       },
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },
     async ({ sessionId, query, include, maxResults }) => {
       const opened = await openSessionDir(ctx, sessionId);
@@ -158,7 +158,7 @@ export const registerReadTools = (server: McpServer, ctx: McpAuthContext) => {
       title: 'Unpublished changes',
       description: 'Files changed in this session compared to the live site, and the commits that would be published.',
       inputSchema: { sessionId: sessionIdSchema },
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },
     async ({ sessionId }) => {
       const opened = await openSessionDir(ctx, sessionId);

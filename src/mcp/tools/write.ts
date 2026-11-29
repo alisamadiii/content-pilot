@@ -116,7 +116,7 @@ export const registerWriteTools = (server: McpServer, ctx: McpAuthContext) => {
           .max(20),
         summary: summarySchema,
       },
-      annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
     async ({ sessionId, path, edits, summary }) =>
       runWrite(ctx, {
@@ -155,7 +155,7 @@ export const registerWriteTools = (server: McpServer, ctx: McpAuthContext) => {
       },
       // Reversible: one commit on the preview branch, undone with revert_files;
       // nothing is live until publish.
-      annotations: { destructiveHint: false, openWorldHint: false },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     },
     async ({ sessionId, files, summary }) => {
       const total = files.reduce((sum, f) => sum + f.content.length, 0);
@@ -185,7 +185,7 @@ export const registerWriteTools = (server: McpServer, ctx: McpAuthContext) => {
       title: 'Replace across site',
       description: `${REPLACE_TOOL_DESCRIPTION} Verified and committed like every write.`,
       inputSchema: { sessionId: sessionIdSchema, ...replaceToolInput, summary: summarySchema },
-      annotations: { destructiveHint: false, openWorldHint: false },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     },
     async ({ sessionId, find, replace, include, summary }) => {
       let result: ReplaceResult | null = null;
@@ -213,7 +213,7 @@ export const registerWriteTools = (server: McpServer, ctx: McpAuthContext) => {
         sessionId: sessionIdSchema,
         paths: z.array(z.string().min(1).max(500)).min(1).max(MAX_RESTORE_PATHS),
       },
-      annotations: { destructiveHint: false, openWorldHint: false },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     },
     async ({ sessionId, paths }) => {
       let result: RestoreResult | null = null;

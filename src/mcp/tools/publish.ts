@@ -26,7 +26,7 @@ export const registerPublishTools = (server: McpServer, ctx: McpAuthContext) => 
         sessionId: sessionIdSchema,
         confirm: z.literal(true).describe('The user explicitly asked to publish.'),
       },
-      annotations: { destructiveHint: true, idempotentHint: false, openWorldHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       _meta: uiToolMeta(['model', 'app']),
     },
     async ({ sessionId }) => {

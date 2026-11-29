@@ -41,7 +41,7 @@ export const registerProjectTools = (server: McpServer, ctx: McpAuthContext) => 
       description:
         'List the websites (Client Hub projects) this user can edit through the connector. Call this first when the user has more than one site or you do not know the projectId.',
       inputSchema: {},
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },
     async () => {
       const { projects, stale } = await refreshProjects(ctx);

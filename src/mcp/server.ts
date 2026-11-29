@@ -30,6 +30,6 @@ export const createMcpServer = (ctx: McpAuthContext) => {
     { instructions: SERVER_INSTRUCTIONS }
   );
   registerTools(server, ctx);
-  registerAppResource(server);
+  registerAppResource(server, ctx);
   return server;
 };
