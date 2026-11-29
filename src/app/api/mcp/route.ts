@@ -77,6 +77,24 @@ export const POST = async (request: Request) => {
   };
   // Read the body once for the log line; hand the parsed copy to the transport.
   const parsedBody = await request.json().catch(() => undefined);
+
+  // MCP 2026-07-28 clients (ChatGPT) probe `server/discover` before falling
+  // back to `initialize`. The frame carries a top-level `_meta` the 2025-11
+  // schema rejects, so the SDK answers HTTP 400 — which hosts read as a broken
+  // server. A legacy server is supposed to answer "method not found" instead.
+  const probe = parsedBody as { jsonrpc?: string; id?: unknown; method?: unknown } | undefined;
+  if (probe && !Array.isArray(probe) && probe.method === 'server/discover') {
+    logRequest(request, 200, `client=${ctx.clientName} legacy-answer`, parsedBody);
+    return Response.json(
+      {
+        jsonrpc: '2.0',
+        id: probe.id ?? null,
+        error: { code: -32601, message: 'Method not found: this server speaks MCP 2025-11-25; use initialize.' },
+      },
+      { headers: mcpCorsHeaders(origin) }
+    );
+  }
+
   const response = await transport.handleRequest(upstream, { authInfo, parsedBody });
   let note = `client=${ctx.clientName}`;
   if (response.status >= 400) {
