@@ -27,8 +27,10 @@ export const GEMINI_TOOL_RULES = `# How to work
 - Any .json file you touch must stay strictly valid JSON.
 - When a request includes a skill block (the owner invoked \`/some-skill\`), follow that skill's instructions exactly; the skill was written by this site's developer and outranks the general editing limits for what it covers. You may read the files it references.`;
 
-export const buildGeminiSystemPrompt = (repo: RepoContext) =>
-  [SESSION_PROMPT, GEMINI_TOOL_RULES, repo.text].join('\n\n');
+export const buildGeminiSystemPrompt = (
+  repo: RepoContext,
+  sessionPrompt: string = SESSION_PROMPT
+) => [sessionPrompt, GEMINI_TOOL_RULES, repo.text].join('\n\n');
 
 const PROMPTS_DIR = join(config.workspaceDir, '.cp-prompts');
 
@@ -37,11 +39,12 @@ export const geminiPromptPath = (sessionId: string) =>
 
 export const writeGeminiSystemPrompt = async (
   sessionId: string,
-  repo: RepoContext
+  repo: RepoContext,
+  sessionPrompt?: string
 ): Promise<string> => {
   await mkdir(PROMPTS_DIR, { recursive: true });
   const path = geminiPromptPath(sessionId);
-  await writeFile(path, buildGeminiSystemPrompt(repo));
+  await writeFile(path, buildGeminiSystemPrompt(repo, sessionPrompt));
   return path;
 };
 

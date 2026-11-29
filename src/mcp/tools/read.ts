@@ -4,6 +4,7 @@ import { join } from 'path';
 import { z } from 'zod';
 import { buildRepoContext } from '@/preview/repo-context';
 import { listSessionChanges } from '@/preview/restore-files';
+import type { Tier } from '@/lib/settings-rules';
 import { repoDir } from '@/worker/git';
 import type { McpAuthContext } from '../auth-context';
 import { listFiles, MAX_LIST_FILES, MAX_SEARCH_HITS, readFileCapped, searchFiles } from '../files';
@@ -17,9 +18,14 @@ import { fail, ok, sessionIdSchema } from './shared';
  * prompt. Returned by get_site_overview so every connector session starts
  * from the same rules.
  */
-export const EDITING_RULES = `Editing rules for this site (the owner watches a live preview; nothing goes live until publish):
+const BASIC_RULE =
+  "- FORBIDDEN: redesigning an entire page, and creating or deleting pages/routes. Explain warmly that those are for the owner's developer (or the Pro plan in the Client Hub).";
+const PRO_RULE =
+  "- ALSO ALLOWED on this website's Pro plan: creating new pages/routes (follow the site's existing page, layout and CMS patterns) and redesigning a page when the owner asks.";
+
+const RULES_TEMPLATE = `Editing rules for this site (the owner watches a live preview; nothing goes live until publish):
 - ALLOWED: any content, copy, image or SEO change; styling tweaks; editing existing components; adding new sections/components to an existing page; layout adjustments within a page; CMS data in _site.json, _pages.json and _collections/*.json.
-- FORBIDDEN: redesigning an entire page, and creating or deleting pages/routes. Explain warmly that those are for the owner's developer.
+{{SCOPE}}
 - Never touch .env files, package.json, lockfiles, CI workflows or anything in .github/ — the tools refuse them. You cannot install dependencies or run commands; config changes do not take effect in the running preview.
 - CMS contract: if the requested content lives in _site.json / _pages.json / _collections/*.json, edit the JSON value there (keep structure and keys intact) rather than hardcoding text in components. JSON must stay strictly valid — every write is verified against the dev server and discarded if it breaks a page; the error text comes back to you to fix.
 - Site-wide styling (brand colours, fonts, spacing) is defined once as CSS variables/theme tokens in the global stylesheet. Change the token first, then use replace_in_files for any hardcoded literals — never read and edit files one by one for a literal swap.
@@ -30,6 +36,12 @@ export const EDITING_RULES = `Editing rules for this site (the owner watches a l
 - Small, unambiguous changes (copy, one image, one colour or size, removing one item, centering a block, making one element bigger) — just do them, in ONE write call, then say what changed in one sentence. The live preview is the confirmation step and the owner can revert from the panel: do not present a plan, options, or "my thoughts" first. Ask first only when (a) more than one element could be the target, (b) the change adds a new section, restructures a page's layout, or touches more than ~3 files, or (c) before publishing.
 - Every write tool commits immediately (one commit per call); batch related edits into one write_files/edit_file call. Read a file at most once; after an edit the tool result is authoritative — do not re-read to verify. The preview updates automatically; never ask whether to publish unless the owner brings up going live.`;
 
+/** The connector's editing rules for a workspace tier (Basic or Pro). */
+export const editingRulesFor = (tier: Tier) =>
+  RULES_TEMPLATE.replace('{{SCOPE}}', tier === 'pro' ? PRO_RULE : BASIC_RULE);
+
+export const EDITING_RULES = editingRulesFor('basic');
+
 const openSessionDir = async (ctx: McpAuthContext, sessionId: string) => {
   const access = await loadSessionForMcp(ctx, sessionId);
   if (!access.ok) return access;
@@ -37,7 +49,7 @@ const openSessionDir = async (ctx: McpAuthContext, sessionId: string) => {
   if (!existsSync(join(dir, '.git'))) {
     return { ok: false as const, error: 'The site files are not on the preview server yet. Poll get_preview_status until the session is ready.' };
   }
-  return { ok: true as const, dir, session: access.session, project: access.project };
+  return { ok: true as const, dir, session: access.session, project: access.project, tier: access.tier };
 };
 
 export const registerReadTools = (server: McpServer, ctx: McpAuthContext) => {
@@ -56,14 +68,15 @@ export const registerReadTools = (server: McpServer, ctx: McpAuthContext) => {
       const context = await buildRepoContext(opened.dir);
       await touchActivity(sessionId);
       const routes = [...context.routes.entries()].map(([path, file]) => ({ path, file }));
-      return ok(`${context.text}\n\n${EDITING_RULES}`, {
+      const rules = editingRulesFor(opened.tier);
+      return ok(`${context.text}\n\n${rules}`, {
         framework: context.framework,
         routes,
         components: context.components,
         cmsFiles: context.cmsFiles,
         imageDirs: context.imageDirs,
         publicDir: context.publicRel,
-        editingRules: EDITING_RULES,
+        editingRules: rules,
       });
     }
   );

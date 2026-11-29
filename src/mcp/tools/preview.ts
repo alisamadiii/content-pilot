@@ -16,7 +16,9 @@ import { type McpAuthContext, projectFromGrant } from '../auth-context';
 import { loadSessionForMcp, touchActivity } from '../session-access';
 import { appOnlyMeta, uiToolMeta } from './meta';
 import { emptyProjectsResult, refreshProjects } from './projects';
-import { EDITING_RULES } from './read';
+import { getTier } from '@/lib/settings';
+import { FREE_TIER_MESSAGE, tierAllowsAi } from '@/lib/settings-rules';
+import { editingRulesFor } from './read';
 import { fail, ok, sessionIdSchema, short } from './shared';
 
 const LIVE = new Set<string>(PREVIEW_SESSION_LIVE_STATUSES);
@@ -106,6 +108,8 @@ export const registerPreviewTools = (server: McpServer, ctx: McpAuthContext) => 
           );
       }
       if (!project) return fail(`No website with projectId ${projectId} is available to this account. Call list_projects.`);
+      const tier = await getTier(project.id);
+      if (!tierAllowsAi(tier)) return fail(FREE_TIER_MESSAGE, { code: 'tier_free' });
 
       const result = await createOrJoinSession({
         projectId: project.id,
@@ -137,7 +141,7 @@ export const registerPreviewTools = (server: McpServer, ctx: McpAuthContext) => 
       if (!booting) {
         try {
           const context = await buildRepoContext(repoDir(project.id));
-          overviewText = `${context.text}\n\n${EDITING_RULES}`;
+          overviewText = `${context.text}\n\n${editingRulesFor(tier)}`;
           overview = {
             framework: context.framework,
             routes: [...context.routes.entries()].map(([path, file]) => ({ path, file })),

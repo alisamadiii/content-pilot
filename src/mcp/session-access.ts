@@ -2,13 +2,15 @@ import { eq } from 'drizzle-orm';
 import { db } from '@/db';
 import { previewMessage, previewSession } from '@/db/schema';
 import { TERMINAL_SESSION_STATUSES } from '@/lib/request-credentials';
+import { getTier } from '@/lib/settings';
+import { FREE_TIER_MESSAGE, tierAllowsAi, type Tier } from '@/lib/settings-rules';
 import { emitEvent } from '@/preview/events';
 import { type GrantProject, type McpAuthContext, projectFromGrant } from './auth-context';
 
 export type SessionRow = typeof previewSession.$inferSelect;
 
 export type SessionAccess =
-  | { ok: true; session: SessionRow; project: GrantProject }
+  | { ok: true; session: SessionRow; project: GrantProject; tier: Tier }
   | { ok: false; error: string };
 
 const TERMINAL = new Set<string>(TERMINAL_SESSION_STATUSES);
@@ -33,6 +35,10 @@ export const loadSessionForMcp = async (
   if (!project) {
     return { ok: false, error: "This preview belongs to a project you don't have access to." };
   }
+  // The hub already leaves Free websites out of the grant; this catches a
+  // downgrade while a connector session is still open.
+  const tier = await getTier(session.projectId as string);
+  if (!tierAllowsAi(tier)) return { ok: false, error: FREE_TIER_MESSAGE };
   if (TERMINAL.has(session.status)) {
     return {
       ok: false,
@@ -50,7 +56,7 @@ export const loadSessionForMcp = async (
       };
     }
   }
-  return { ok: true, session, project };
+  return { ok: true, session, project, tier };
 };
 
 /** Model-driven activity keeps the session from idle-parking, like chat messages do. */

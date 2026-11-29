@@ -6,16 +6,21 @@ import {
   clampMaxSessions,
   MAX_SESSIONS_KEY,
   normalizeProvider,
+  normalizeTier,
   projectEnvKey,
   providerKey,
+  tierKey,
   type AiProvider,
+  type Tier,
 } from './settings-rules';
 
 export {
   MAX_SESSIONS_KEY,
   projectEnvKey,
   providerKey,
+  tierKey,
   type AiProvider,
+  type Tier,
 } from './settings-rules';
 
 /** Read a raw setting value, or null when unset. */
@@ -46,6 +51,26 @@ export const setSetting = async (key: string, value: string): Promise<void> => {
  */
 export const getProvider = async (projectId: string): Promise<AiProvider> =>
   normalizeProvider(await getSetting(providerKey(projectId)));
+
+/** A workspace's tier (Free / Basic / Pro). Unset reads as free. */
+export const getTier = async (projectId: string): Promise<Tier> =>
+  normalizeTier(await getSetting(tierKey(projectId)));
+
+/** Tiers for many workspaces in one query; missing ones read as free. */
+export const getTiers = async (projectIds: string[]): Promise<Record<string, Tier>> => {
+  if (projectIds.length === 0) return {};
+  const rows = await db
+    .select({ key: appSetting.key, value: appSetting.value })
+    .from(appSetting)
+    .where(inArray(appSetting.key, projectIds.map(tierKey)));
+  const stored = new Map(rows.map((row) => [row.key, row.value]));
+  return Object.fromEntries(
+    projectIds.map((id) => [id, normalizeTier(stored.get(tierKey(id)))])
+  );
+};
+
+export const setTier = async (projectId: string, tier: Tier): Promise<void> =>
+  setSetting(tierKey(projectId), tier);
 
 /**
  * Effective cap on concurrent live preview sessions: the DB override when set
@@ -121,6 +146,7 @@ export const removeProjectSettings = async (projectId: string): Promise<void> =>
       inArray(appSetting.key, [
         providerKey(projectId),
         projectEnvKey(projectId),
+        tierKey(projectId),
         `gemini_tier:${projectId}`,
       ])
     );

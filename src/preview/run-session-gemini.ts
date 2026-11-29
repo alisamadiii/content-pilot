@@ -260,6 +260,8 @@ export const runSessionGemini = async (params: {
    * the Claude runner ignores it.
    */
   systemPromptPath?: string;
+  /** The tier-scoped editing rules (worker/guardrails sessionPromptFor). */
+  sessionPrompt?: string;
 }): Promise<SessionClaudeRun> => {
   let resultText = '';
   let streamedText = '';

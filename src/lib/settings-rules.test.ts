@@ -55,3 +55,19 @@ test('clampMaxSessions clamps both the override and the fallback into 1..ceiling
   assert.equal(clampMaxSessions(null, 0), 1);
   assert.equal(clampMaxSessions(null, 50), 20);
 });
+
+test('tiers: key, normalize (unset/unknown = free) and gates', async () => {
+  const { tierKey, normalizeTier, tierAllowsAi, tierAllowsNewPages } = await import(
+    './settings-rules'
+  );
+  assert.equal(tierKey('11111111-1111-4111-8111-111111111111'), 'tier:11111111-1111-4111-8111-111111111111');
+  assert.equal(normalizeTier(null), 'free');
+  assert.equal(normalizeTier(''), 'free');
+  assert.equal(normalizeTier('enterprise'), 'free');
+  assert.equal(normalizeTier(' Basic '), 'basic');
+  assert.equal(normalizeTier('PRO'), 'pro');
+  assert.equal(tierAllowsAi('free'), false);
+  assert.equal(tierAllowsAi('basic'), true);
+  assert.equal(tierAllowsNewPages('basic'), false);
+  assert.equal(tierAllowsNewPages('pro'), true);
+});

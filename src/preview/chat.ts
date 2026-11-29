@@ -1,7 +1,8 @@
 import { and, asc, desc, eq, inArray, lt } from 'drizzle-orm';
 import { db } from '@/db';
 import { previewMessage, previewSession } from '@/db/schema';
-import { findSessionForbiddenPaths } from '../worker/guardrails';
+import { findSessionForbiddenPaths, sessionPromptFor } from '../worker/guardrails';
+import { getTier } from '@/lib/settings';
 import { aiUnavailableReason } from './ai-availability';
 import {
   commitTitle,
@@ -243,6 +244,11 @@ const processMessage = async (row: MessageRow) => {
   const runAgent =
     provider === 'gemini' ? runSessionGemini : runSessionClaude;
   const costIsCumulative = provider === 'claude';
+  // Scope by workspace tier: Pro may add pages/redesign, Basic may not. Free
+  // never gets here (the messages route refuses it); a mid-session downgrade
+  // still runs under the Basic rules.
+  const tier = sessionRow.projectId ? await getTier(sessionRow.projectId) : 'basic';
+  const sessionPrompt = sessionPromptFor(tier === 'pro' ? 'pro' : 'basic');
 
   // Previews run without an AI key; chat can't. Fail instantly with a clear
   // reason instead of letting the agent retry a missing/bad key for minutes.
@@ -310,7 +316,7 @@ const processMessage = async (row: MessageRow) => {
     const repo = await buildRepoContext(session.dir);
     const systemPromptPath =
       provider === 'gemini'
-        ? await writeGeminiSystemPrompt(row.sessionId, repo)
+        ? await writeGeminiSystemPrompt(row.sessionId, repo, sessionPrompt)
         : undefined;
     // "/skill-name …" messages: Claude's harness expands repo skills itself;
     // for Gemini the supervisor inlines the SKILL.md (see ./skills).
@@ -424,6 +430,7 @@ const processMessage = async (row: MessageRow) => {
       claudeSessionId: resumeId,
       signal: cancelController.signal,
       systemPromptPath,
+      sessionPrompt,
       onEvent,
     });
 
@@ -446,6 +453,7 @@ const processMessage = async (row: MessageRow) => {
         claudeSessionId: null,
         signal: cancelController.signal,
         systemPromptPath,
+        sessionPrompt,
         onEvent,
       });
     }
@@ -537,6 +545,7 @@ const processMessage = async (row: MessageRow) => {
         claudeSessionId,
         signal: cancelController.signal,
         systemPromptPath,
+        sessionPrompt,
         onEvent,
       });
       usage = addUsage(usage, honest.usage, !costIsCumulative);
@@ -646,6 +655,7 @@ const processMessage = async (row: MessageRow) => {
           claudeSessionId,
           signal: cancelController.signal,
           systemPromptPath,
+          sessionPrompt,
           onEvent,
         });
         usage = addUsage(usage, repair.usage, !costIsCumulative);

@@ -135,3 +135,14 @@ test('session prompt: missing field/capability — judge, do it when simple, def
   assert.match(SESSION_PROMPT, /do NOT invent a JSON field that nothing uses/);
   assert.match(SESSION_PROMPT, /needs their developer to set it up once/);
 });
+
+test('sessionPromptFor: Pro drops the page limits, keeps the secrets rule', async () => {
+  const { sessionPromptFor, SESSION_PROMPT } = await import('./guardrails');
+  assert.equal(sessionPromptFor('basic'), SESSION_PROMPT);
+  const pro = sessionPromptFor('pro');
+  assert.doesNotMatch(pro, /FORBIDDEN/);
+  assert.doesNotMatch(pro, /Creating or deleting pages or routes/);
+  assert.match(pro, /ALSO ALLOWED on this plan: creating new pages or routes/);
+  assert.match(pro, /never touch \.env files/);
+  assert.match(pro, /Never guess the target/);
+});

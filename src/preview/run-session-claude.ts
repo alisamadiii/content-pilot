@@ -89,6 +89,8 @@ export const runSessionClaude = async (params: {
   signal?: AbortSignal;
   /** Gemini-only (its replacement system prompt file); ignored here. */
   systemPromptPath?: string;
+  /** The tier-scoped editing rules (worker/guardrails sessionPromptFor). */
+  sessionPrompt?: string;
 }): Promise<SessionClaudeRun> => {
   let resultText = '';
   let claudeSessionId = params.claudeSessionId;
@@ -121,7 +123,7 @@ export const runSessionClaude = async (params: {
     options: {
       cwd: params.cwd,
       model: previewConfig.claudeModel,
-      systemPrompt: { type: 'preset', preset: 'claude_code', append: SESSION_PROMPT },
+      systemPrompt: { type: 'preset', preset: 'claude_code', append: params.sessionPrompt ?? SESSION_PROMPT },
       allowedTools: ['Read', 'Edit', 'Write', 'Glob', 'Grep', REPLACE_TOOL_NAME],
       mcpServers: { pilot: pilotTools(params.cwd) },
       // Hard backstop: acceptEdits only auto-approves edits; anything that

@@ -37,3 +37,29 @@ export const clampMaxSessions = (
   const value = Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
   return Math.min(Math.max(1, value), MAX_SESSIONS_CEILING);
 };
+
+/**
+ * Workspace tiers, set per project by the hub admin (later by Stripe):
+ * free = no AI chat and no MCP; basic = AI with the content-only scope (no new
+ * pages, no full redesigns); pro = no scope limits. Secrets and
+ * preview-breaking files stay blocked on every tier.
+ */
+export const TIERS = ['free', 'basic', 'pro'] as const;
+export type Tier = (typeof TIERS)[number];
+
+/** Per-project tier key (`tier:<projectId>`). */
+export const tierKey = (projectId: string) => `tier:${projectId}`;
+
+/** Unset or unknown values are free: AI access is opt-in per workspace. */
+export const normalizeTier = (raw: string | null | undefined): Tier => {
+  const value = raw?.trim().toLowerCase();
+  return TIERS.find((tier) => tier === value) ?? 'free';
+};
+
+export const tierAllowsAi = (tier: Tier) => tier !== 'free';
+
+export const tierAllowsNewPages = (tier: Tier) => tier === 'pro';
+
+/** The sentence shown wherever a free workspace is refused. */
+export const FREE_TIER_MESSAGE =
+  'This website is on the Free plan. Upgrade it in the Client Hub to edit with AI.';
