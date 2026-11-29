@@ -70,7 +70,12 @@ createServer(async (req, res) => {
       res.writeHead(302, { location: `${returnTo}?state=${encodeURIComponent(state)}&error=access_denied` });
       return res.end();
     }
-    const grant = signHmacToken({ scope: 'mcp-grant', ...USER, nonce: state, exp: nowSeconds() + 300 }, SECRET);
+    // STUB_GRANT_PROJECT_IDS=uuid,uuid simulates the consent-page checkboxes.
+    const allow = (process.env.STUB_GRANT_PROJECT_IDS || '').split(',').map((s) => s.trim()).filter(Boolean);
+    const grant = signHmacToken(
+      { scope: 'mcp-grant', ...USER, nonce: state, exp: nowSeconds() + 300, ...(allow.length ? { projectIds: allow } : {}) },
+      SECRET
+    );
     res.writeHead(302, {
       location: `${returnTo}?state=${encodeURIComponent(state)}&grant=${encodeURIComponent(grant)}`,
     });

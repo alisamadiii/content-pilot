@@ -400,6 +400,9 @@ export const mcpOauthGrant = pgTable(
     // is unreachable.
     projects: text('projects').notNull().default('[]'),
     projectsRefreshedAt: timestamp('projects_refreshed_at'),
+    // JSON string[] of project ids the user ticked at consent; null = no
+    // restriction. Applied on top of whatever the hub lists, every time.
+    allowedProjects: text('allowed_projects'),
     scope: text('scope'),
     createdAt: timestamp('created_at').notNull().defaultNow(),
     revokedAt: timestamp('revoked_at'),

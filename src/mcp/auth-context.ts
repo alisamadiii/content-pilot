@@ -31,6 +31,8 @@ export interface McpAuthContext {
   sub: string;
   email: string | null;
   projects: GrantProject[];
+  /** Consent-time allowlist of project ids; null = everything the hub lists. */
+  allowedProjectIds: string[] | null;
   scopes: string[];
   /** Access-token expiry, unix seconds. */
   expiresAt: number;
@@ -48,3 +50,17 @@ export const parseGrantProjects = (raw: string | null | undefined): GrantProject
 
 export const projectFromGrant = (ctx: McpAuthContext, projectId: string) =>
   ctx.projects.find((project) => project.id === projectId) ?? null;
+
+/** The hub's list, narrowed to what the user allowed at consent. */
+export const applyAllowlist = (projects: GrantProject[], allowed: string[] | null) =>
+  allowed === null ? projects : projects.filter((project) => allowed.includes(project.id));
+
+export const parseAllowlist = (raw: string | null | undefined): string[] | null => {
+  if (raw === null || raw === undefined) return null;
+  try {
+    const value = JSON.parse(raw);
+    return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : null;
+  } catch {
+    return null;
+  }
+};

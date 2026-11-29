@@ -1,5 +1,5 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { GrantProject, McpAuthContext } from '../auth-context';
+import { applyAllowlist, type GrantProject, type McpAuthContext } from '../auth-context';
 import { fetchHubProjects, isHubConfigured } from '../hub-client';
 import { updateGrantProjects } from '../oauth/store';
 import { ok } from './shared';
@@ -12,7 +12,8 @@ import { ok } from './shared';
 export const refreshProjects = async (ctx: McpAuthContext): Promise<{ projects: GrantProject[]; stale: boolean }> => {
   if (!isHubConfigured()) return { projects: ctx.projects, stale: true };
   try {
-    const projects = await fetchHubProjects(ctx.sub);
+    // The consent-time allowlist wins over whatever the hub lists today.
+    const projects = applyAllowlist(await fetchHubProjects(ctx.sub), ctx.allowedProjectIds);
     ctx.projects = projects;
     await updateGrantProjects(ctx.grantId, projects);
     return { projects, stale: false };

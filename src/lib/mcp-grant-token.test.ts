@@ -50,6 +50,19 @@ test('expired and far-future grants are rejected', () => {
   );
 });
 
+test('projectIds allowlist is validated and de-duplicated', () => {
+  const P1 = '11111111-1111-4111-8111-111111111111';
+  const P2 = '22222222-2222-4222-8222-222222222222';
+  assert.deepEqual(
+    verifyMcpGrantToken(signHmacToken({ ...valid, projectIds: [P1, P2, P1] }, SECRET), NONCE)?.projectIds,
+    [P1, P2]
+  );
+  assert.equal(verifyMcpGrantToken(signHmacToken({ ...valid, projectIds: [] }, SECRET), NONCE)?.projectIds?.length, 0);
+  assert.equal(verifyMcpGrantToken(signHmacToken({ ...valid, projectIds: ['nope'] }, SECRET), NONCE), null);
+  assert.equal(verifyMcpGrantToken(signHmacToken({ ...valid, projectIds: 'x' }, SECRET), NONCE), null);
+  assert.equal('projectIds' in (verifyMcpGrantToken(signHmacToken(valid, SECRET), NONCE) ?? {}), false);
+});
+
 test('a grant never passes as an edit or import token', () => {
   const token = signHmacToken(valid, SECRET);
   assert.equal(verifyEditToken(token), null);

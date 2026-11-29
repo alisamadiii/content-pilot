@@ -1,5 +1,6 @@
 import { verifyMcpGrantToken } from '@/lib/mcp-grant-token';
 import { mcpPublicUrl } from '@/mcp/config';
+import { applyAllowlist } from '@/mcp/auth-context';
 import { fetchHubProjects } from '@/mcp/hub-client';
 import { oauthErrorPage, oauthRedirectError } from '@/mcp/oauth/errors';
 import { consumeAuthzRequest, createGrant, issueCode, peekAuthzRequest } from '@/mcp/oauth/store';
@@ -42,12 +43,14 @@ export const GET = async (request: Request) => {
     console.error('[mcp-oauth] project snapshot failed', error);
   }
 
+  const allowedProjectIds = grant.projectIds ?? null;
   const row = await createGrant({
     clientId: consumed.clientId,
     sub: grant.sub,
     email: grant.email ?? null,
     name: grant.name ?? null,
-    projects,
+    projects: applyAllowlist(projects, allowedProjectIds),
+    allowedProjectIds,
     scope: consumed.scope,
   });
   const code = await issueCode({

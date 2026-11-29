@@ -1,0 +1,1 @@
+ALTER TABLE "mcp_oauth_grant" ADD COLUMN "allowed_projects" text;

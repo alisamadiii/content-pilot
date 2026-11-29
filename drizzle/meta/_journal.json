@@ -71,6 +71,13 @@
       "when": 1795967681856,
       "tag": "0009_typical_apocalypse",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1795973598826,
+      "tag": "0010_polite_tomorrow_man",
+      "breakpoints": true
     }
   ]
 }

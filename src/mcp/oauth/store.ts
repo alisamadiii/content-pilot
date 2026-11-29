@@ -9,7 +9,7 @@ import {
   mcpOauthToken,
   type McpClientKind,
 } from '@/db/schema';
-import { type GrantProject, type McpAuthContext, parseGrantProjects } from '../auth-context';
+import { type GrantProject, type McpAuthContext, parseAllowlist, parseGrantProjects } from '../auth-context';
 import { mcpConfig } from '../config';
 
 /**
@@ -165,6 +165,8 @@ export const createGrant = async (input: {
   email: string | null;
   name: string | null;
   projects: GrantProject[];
+  /** Consent-time allowlist; null = unrestricted. */
+  allowedProjectIds: string[] | null;
   scope: string | null;
 }) => {
   const [row] = await db
@@ -176,6 +178,7 @@ export const createGrant = async (input: {
       name: input.name,
       projects: JSON.stringify(input.projects),
       projectsRefreshedAt: input.projects.length ? new Date() : null,
+      allowedProjects: input.allowedProjectIds ? JSON.stringify(input.allowedProjectIds) : null,
       scope: input.scope,
     })
     .returning();
@@ -362,6 +365,7 @@ export const verifyAccessToken = async (access: string): Promise<McpAuthContext 
     sub: grant.sub,
     email: grant.email,
     projects: parseGrantProjects(grant.projects),
+    allowedProjectIds: parseAllowlist(grant.allowedProjects),
     scopes: grant.scope ? grant.scope.split(' ').filter(Boolean) : [],
     expiresAt: Math.floor(token.expiresAt.getTime() / 1000),
   };
