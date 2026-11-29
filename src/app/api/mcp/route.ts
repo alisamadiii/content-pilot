@@ -78,7 +78,15 @@ export const POST = async (request: Request) => {
   // Read the body once for the log line; hand the parsed copy to the transport.
   const parsedBody = await request.json().catch(() => undefined);
   const response = await transport.handleRequest(upstream, { authInfo, parsedBody });
-  logRequest(request, response.status, `client=${ctx.clientName}`, parsedBody);
+  let note = `client=${ctx.clientName}`;
+  if (response.status >= 400) {
+    // A host we don't understand yet: keep the shapes (truncated) so the
+    // container log explains the rejection. Bodies here are protocol frames,
+    // not user content.
+    const reply = await response.clone().text().catch(() => '');
+    note += ` req=${JSON.stringify(parsedBody ?? null).slice(0, 300)} res=${reply.slice(0, 200)}`;
+  }
+  logRequest(request, response.status, note, parsedBody);
   return withCors(response, origin);
 };
 
