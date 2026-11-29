@@ -155,7 +155,7 @@ export const readFileCapped = async (
   return { ok: true, path, content, totalLines, truncated };
 };
 
-export type SearchHit = { path: string; line: number; text: string };
+export type SearchHit = { path: string; line: number; text: string; before?: string; after?: string };
 
 /** Literal, case-insensitive search over tracked + untracked text files via git grep. */
 export const searchFiles = async (
@@ -176,6 +176,7 @@ export const searchFiles = async (
       '-n',
       '-I',
       '-i',
+      '-C1',
       '--fixed-strings',
       '--untracked',
       '-e',
@@ -189,23 +190,32 @@ export const searchFiles = async (
     if (code === 1) return { hits: [], truncated: false };
     throw error;
   }
+  // With -C1 git grep prints matches as `path:line:text` and context lines as
+  // `path-line-text`, groups separated by `--`. Index every line so each hit
+  // can carry its neighbours.
+  const lines = new Map<string, string>();
+  const matches: Array<{ path: string; line: number; text: string }> = [];
+  for (const raw of stdout.split('\n')) {
+    if (!raw || raw === '--') continue;
+    const m = /^(.*?)([:-])(\d+)\2(.*)$/.exec(raw);
+    if (!m) continue;
+    const path = m[1];
+    const line = Number(m[3]);
+    const text = m[4].trim().slice(0, MAX_SEARCH_LINE_CHARS);
+    lines.set(`${path}\0${line}`, text);
+    if (m[2] === ':') matches.push({ path, line, text });
+  }
   const hits: SearchHit[] = [];
   let truncated = false;
-  for (const line of stdout.split('\n')) {
-    if (!line) continue;
-    const match = /^(.*?):(\d+):(.*)$/.exec(line);
-    if (!match) continue;
-    const path = match[1];
-    if (findSessionForbiddenPaths([path]).length) continue;
+  for (const hit of matches) {
+    if (findSessionForbiddenPaths([hit.path]).length) continue;
     if (hits.length >= max) {
       truncated = true;
       break;
     }
-    hits.push({
-      path,
-      line: Number(match[2]),
-      text: match[3].trim().slice(0, MAX_SEARCH_LINE_CHARS),
-    });
+    const before = lines.get(`${hit.path}\0${hit.line - 1}`);
+    const after = lines.get(`${hit.path}\0${hit.line + 1}`);
+    hits.push({ ...hit, ...(before !== undefined ? { before } : {}), ...(after !== undefined ? { after } : {}) });
   }
   return { hits, truncated };
 };

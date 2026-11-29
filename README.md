@@ -72,7 +72,7 @@ Session statuses: `starting → installing → ready` (live); `paused` when idle
 
 Pilot is also a remote MCP server. A hub user adds `https://pilot.alisamadii.com/api/mcp` as a custom connector (Claude: Settings → Connectors → Add custom connector; ChatGPT: chatgpt.com/plugins → Add custom MCP server), signs in through the Client Hub, and can then say "edit my site": the host AI opens a live preview (rendered in the chat as an MCP App), edits the workspace clone directly through file tools (HMR shows every change live), and publishes when told to. **No Gemini / provider API key is used on this path** — the host model is the only AI; pilot boots the dev server, guards paths, verifies each write against the running site, commits, and publishes.
 
-Tools: `list_projects`, `open_preview`, `get_preview_status`, `get_site_overview`, `list_files`, `read_file`, `search_files`, `edit_file`, `write_files`, `replace_in_files`, `list_changes`, `revert_files`, `publish`, `close_preview`. Every write is one verified commit on the session branch (forbidden paths refused, JSON validity + dev-server 5xx probe, auto-revert on failure) and shows up in the hub transcript as "Edited from <client>: …".
+Tools: `list_projects`, `open_preview`, `get_preview_status` (+ `app_preview_status`, panel-only), `get_site_overview`, `list_files`, `read_file`, `search_files`, `edit_file`, `write_files`, `replace_in_files`, `list_changes`, `revert_files`, `publish`, `close_preview`. Every write is one verified commit on the session branch (forbidden paths refused, JSON validity + dev-server 5xx probe, auto-revert on failure) and shows up in the hub transcript as "Edited from <client>: …".
 
 ### OAuth
 

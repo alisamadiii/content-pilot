@@ -22,6 +22,8 @@ RUN addgroup -g 1001 nodejs && adduser -u 1001 -G nodejs -s /bin/sh -D nextjs
 # Next standalone server
 COPY --from=build --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=build --chown=nextjs:nodejs /app/.next/static ./.next/static
+# Static assets (MCP connector icon); standalone output does not include public/
+COPY --from=build --chown=nextjs:nodejs /app/public ./public
 
 # Worker + schema sources (run with tsx, no build step)
 COPY --from=build --chown=nextjs:nodejs /app/src ./src

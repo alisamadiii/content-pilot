@@ -26,8 +26,9 @@ export const EDITING_RULES = `Editing rules for this site (the owner watches a l
 - Remote images: put the URL directly in the CMS JSON field or a plain <img>; never route remote URLs through Astro <Image>/astro:assets, never edit astro.config for image domains.
 - Never read or open image files; reference them by path. You cannot see images, so do not guess crops/object-position for photos.
 - Payments, logins, forms that submit: you cannot wire these up — only add a button/link to a URL the owner gives you.
-- A singular request ("the button") means exactly one element: if several could match, make no edit and ask which one, listing candidates by their current text.
-- Every write tool commits immediately (one commit per call); batch related edits into one write_files/edit_file call. Keep the user informed in one short sentence per change. The preview updates automatically.`;
+- A singular request ("the button") means exactly one element: if several could genuinely match, make no edit and ask which one, listing candidates by their current text. If one candidate clearly matches (the only "Error 404" label, the only hero headline), edit it.
+- Small, unambiguous changes (copy, one image, one colour or size, removing one item, centering a block, making one element bigger) — just do them, in ONE write call, then say what changed in one sentence. The live preview is the confirmation step and the owner can revert from the panel: do not present a plan, options, or "my thoughts" first. Ask first only when (a) more than one element could be the target, (b) the change adds a new section, restructures a page's layout, or touches more than ~3 files, or (c) before publishing.
+- Every write tool commits immediately (one commit per call); batch related edits into one write_files/edit_file call. Read a file at most once; after an edit the tool result is authoritative — do not re-read to verify. The preview updates automatically; never ask whether to publish unless the owner brings up going live.`;
 
 const openSessionDir = async (ctx: McpAuthContext, sessionId: string) => {
   const access = await loadSessionForMcp(ctx, sessionId);
@@ -129,7 +130,7 @@ export const registerReadTools = (server: McpServer, ctx: McpAuthContext) => {
     {
       title: 'Search files',
       description:
-        'Find where text appears in the site (literal, case-insensitive). Use it to locate the exact file and line for the copy, colour or component the user mentions before editing.',
+        'Find where text appears in the site (literal, case-insensitive), with one line of context around each hit. Usually enough to write the edit_file `find` text directly without read_file.',
       inputSchema: {
         sessionId: sessionIdSchema,
         query: z.string().min(2).max(200),
@@ -143,7 +144,9 @@ export const registerReadTools = (server: McpServer, ctx: McpAuthContext) => {
       if (!opened.ok) return fail(opened.error);
       const result = await searchFiles(opened.dir, query, { include, maxResults });
       const text = result.hits.length
-        ? `${result.hits.map((h) => `${h.path}:${h.line}: ${h.text}`).join('\n')}${result.truncated ? '\n… more hits; narrow the query or include.' : ''}`
+        ? `${result.hits
+            .map((h) => [...(h.before ? [`${h.path}:${h.line - 1}  ${h.before}`] : []), `${h.path}:${h.line}: ${h.text}`, ...(h.after ? [`${h.path}:${h.line + 1}  ${h.after}`] : [])].join('\n'))
+            .join('\n--\n')}${result.truncated ? '\n… more hits; narrow the query or include.' : ''}`
         : `No matches for "${query}".`;
       return ok(text, result);
     }

@@ -215,9 +215,18 @@ const main = async () => {
   const tools = (await mcp.listTools()).tools;
   const names = tools.map((t) => t.name).sort();
   assert.deepEqual(names, [
-    'close_preview', 'edit_file', 'get_preview_status', 'get_site_overview', 'list_changes', 'list_files',
+    'app_preview_status', 'close_preview', 'edit_file', 'get_preview_status', 'get_site_overview', 'list_changes', 'list_files',
     'list_projects', 'open_preview', 'publish', 'read_file', 'replace_in_files', 'revert_files', 'search_files', 'write_files',
   ]);
+  const statusTool = tools.find((t) => t.name === 'get_preview_status')!;
+  assert.equal((statusTool._meta as any)?.ui, undefined, 'model-facing status tool must not render a panel');
+  const appStatus = tools.find((t) => t.name === 'app_preview_status')!;
+  assert.deepEqual((appStatus._meta as any)?.ui?.visibility, ['app']);
+  for (const name of ['edit_file', 'write_files', 'replace_in_files', 'revert_files']) {
+    const t = tools.find((x) => x.name === name)!;
+    assert.equal((t._meta as any)?.ui, undefined, `${name} must not render a panel`);
+    assert.equal(t.annotations?.destructiveHint, false, `${name} is reversible`);
+  }
   const openTool = tools.find((t) => t.name === 'open_preview')!;
   assert.equal((openTool._meta as any)?.ui?.resourceUri, 'ui://pilot/preview.html');
   assert.equal((openTool._meta as any)?.['openai/outputTemplate'], 'ui://pilot/preview.html');
@@ -259,6 +268,12 @@ const main = async () => {
     status = sc(r).status;
   }
   pass(`ready after ${Math.round((Date.now() - started) / 1000)}s`);
+  r = await call('app_preview_status', { sessionId, heartbeat: true });
+  assert.equal(sc(r).status, 'ready');
+  r = await call('open_preview', { projectId: PROJECT_ID });
+  assert.ok(sc(r).overview?.framework, 'open_preview on a ready session inlines the overview');
+  assert.match(text(r), /no need to call get_site_overview/);
+  pass('re-open joins and inlines the site overview');
   r = await call('edit_file', { sessionId: 'zzzzzzzzzzzz', path: 'index.html', edits: [{ find: 'a', replace: 'b' }], summary: 'nope' }, true);
   pass(`unknown session refused: ${text(r)}`);
 

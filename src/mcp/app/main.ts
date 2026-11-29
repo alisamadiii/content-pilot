@@ -2,11 +2,11 @@ import { App, applyDocumentTheme, applyHostStyleVariables, PostMessageTransport 
 
 /**
  * The in-chat preview app (MCP Apps view). Rendered by Claude.ai / ChatGPT in
- * a sandboxed iframe next to the open_preview / get_preview_status / publish
+ * a sandboxed iframe next to the open_preview / publish
  * tool results. It shows the live preview (nested iframe, when the host
  * allows the preview origin via frameDomains), the unpublished changes, and
  * Publish / Discard buttons that speak to the model through ui/message so the
- * decision stays in the transcript. Polls get_preview_status while visible.
+ * decision stays in the transcript. Polls app_preview_status while visible.
  */
 type ChangedFile = { path: string; status: string };
 type Commit = { sha: string; message: string; at: string };
@@ -94,12 +94,17 @@ const applyTheme = () => {
   if (ctx.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
 };
 
-const showCard = (heading: string, body: string, isError = false) => {
+const cardUrl = $('cardUrl');
+const copyBtn = $<HTMLButtonElement>('copy');
+
+const showCard = (heading: string, body: string, isError = false, showUrl = false) => {
   frameWrap.classList.add('hidden');
   card.classList.remove('hidden');
   cardTitle.textContent = heading;
   cardBody.textContent = body;
   cardBody.className = isError ? 'err' : '';
+  cardUrl.textContent = state.previewUrl ?? '';
+  cardUrl.parentElement?.classList.toggle('hidden', !showUrl || !state.previewUrl);
 };
 
 const showFrame = () => {
@@ -140,7 +145,12 @@ const render = () => {
     showCard('Preview paused', 'The preview went idle. Ask to open it again to wake it up.');
   } else if (s === 'ready') {
     if (state.frameAllowed === false) {
-      showCard('Preview is ready', 'This app cannot embed the site here. Open it in a new tab to watch the changes live.');
+      showCard(
+        'Preview is ready',
+        'This chat app is not allowed to embed websites, so open the preview in a new tab and keep it beside the chat: every change shows there within seconds.',
+        false,
+        true
+      );
     } else {
       showFrame();
     }
@@ -212,7 +222,7 @@ const poll = async () => {
   try {
     const heartbeat = Date.now() - lastInteraction < 15 * 60_000;
     const result = await app.callServerTool({
-      name: 'get_preview_status',
+      name: 'app_preview_status',
       arguments: { sessionId: state.sessionId, heartbeat },
     });
     const text = result.content?.find((c) => c.type === 'text')?.text;
@@ -258,6 +268,23 @@ $('open').onclick = () => {
   if (state.previewUrl) void app.openLink({ url: state.previewUrl }).catch(() => undefined);
 };
 $('cardOpen').onclick = () => $('open').click();
+copyBtn.onclick = async () => {
+  lastInteraction = Date.now();
+  const url = state.previewUrl ?? '';
+  try {
+    await navigator.clipboard.writeText(url);
+    copyBtn.textContent = 'Copied';
+  } catch {
+    // Clipboard is often blocked in the sandbox: select the text instead.
+    const range = document.createRange();
+    range.selectNodeContents(cardUrl);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    copyBtn.textContent = 'Select + copy';
+  }
+  setTimeout(() => (copyBtn.textContent = 'Copy link'), 1500);
+};
 $('full').onclick = () => {
   lastInteraction = Date.now();
   const modes = app.getHostContext()?.availableDisplayModes ?? [];

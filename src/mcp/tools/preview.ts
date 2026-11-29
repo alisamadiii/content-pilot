@@ -9,12 +9,14 @@ import { closeSession } from '@/lib/close-session';
 import { createOrJoinSession } from '@/lib/session-service';
 import { hasInFlightMessage } from '@/lib/session-inflight';
 import { previewConfig, previewUrlFor } from '@/preview/config';
+import { buildRepoContext } from '@/preview/repo-context';
 import { listSessionChanges } from '@/preview/restore-files';
 import { git, repoDir } from '@/worker/git';
 import { type McpAuthContext, projectFromGrant } from '../auth-context';
 import { loadSessionForMcp, touchActivity } from '../session-access';
-import { uiToolMeta } from './meta';
+import { appOnlyMeta, uiToolMeta } from './meta';
 import { refreshProjects } from './projects';
+import { EDITING_RULES } from './read';
 import { fail, ok, sessionIdSchema, short } from './shared';
 
 const LIVE = new Set<string>(PREVIEW_SESSION_LIVE_STATUSES);
@@ -127,58 +129,94 @@ export const registerPreviewTools = (server: McpServer, ctx: McpAuthContext) => 
       await touchActivity(session.id);
       const payload = await previewStatusPayload(ctx, session);
       const booting = session.status !== 'ready';
+      // Already serving (joined/revived): hand over the site map right away so
+      // the model can go straight to search/edit without another round trip.
+      let overviewText = '';
+      let overview: Record<string, unknown> | undefined;
+      if (!booting) {
+        try {
+          const context = await buildRepoContext(repoDir(project.id));
+          overviewText = `${context.text}\n\n${EDITING_RULES}`;
+          overview = {
+            framework: context.framework,
+            routes: [...context.routes.entries()].map(([path, file]) => ({ path, file })),
+            components: context.components,
+            cmsFiles: context.cmsFiles,
+            imageDirs: context.imageDirs,
+            publicDir: context.publicRel,
+          };
+        } catch {
+          // Fall back to get_site_overview.
+        }
+      }
       return ok(
         [
           `${created ? 'Started' : 'Joined'} preview session ${session.id} for ${project.name} (${session.status}).`,
           `Preview URL: ${payload.previewUrl}`,
           booting
-            ? 'The dev server is booting; poll get_preview_status every few seconds until status is "ready" before reading or editing files.'
-            : 'The preview is ready. Call get_site_overview to learn the site structure before editing.',
+            ? 'The dev server is booting; poll get_preview_status every ~5 seconds until status is "ready" before reading or editing files, then call get_site_overview once.'
+            : overviewText
+              ? 'The preview is ready. Site overview and editing rules follow — no need to call get_site_overview.'
+              : 'The preview is ready. Call get_site_overview to learn the site structure before editing.',
           payload.changedFiles.length
             ? `This session already has ${payload.changedFiles.length} unpublished change(s).`
             : '',
+          overviewText,
         ]
           .filter(Boolean)
           .join('\n'),
-        { ...payload, created }
+        { ...payload, created, ...(overview ? { overview } : {}) }
       );
     }
   );
 
+  const statusHandler = async ({ sessionId, heartbeat }: { sessionId: string; heartbeat?: boolean }) => {
+    const [session] = await db.select().from(previewSession).where(eq(previewSession.id, sessionId)).limit(1);
+    if (!session) return fail(`No preview session "${sessionId}". Call open_preview.`);
+    if (!session.projectId || !projectFromGrant(ctx, session.projectId)) {
+      return fail("This preview belongs to a project you don't have access to.");
+    }
+    if (heartbeat && LIVE.has(session.status)) await touchActivity(session.id);
+    const payload = await previewStatusPayload(ctx, session);
+    const lines = [`Session ${session.id}: ${session.status}${session.error ? ` — ${session.error}` : ''}.`];
+    if (session.status === 'ready') lines.push(`Preview: ${payload.previewUrl}`);
+    if (payload.changedFiles.length) {
+      lines.push(
+        `${payload.changedFiles.length} unpublished change(s): ${payload.changedFiles.map((f) => f.path).slice(0, 15).join(', ')}`
+      );
+    }
+    if (payload.chatBusy) lines.push('A Client Hub chat edit is in flight; wait before writing.');
+    return ok(lines.join('\n'), payload);
+  };
+
+  // Model-facing: no UI meta, so polling never spawns another preview panel.
   server.registerTool(
     'get_preview_status',
     {
       title: 'Preview status',
       description:
-        'Current state of a preview session: status (starting/installing/ready/paused/…), preview URL, files changed since the live site, recent commits, and whether a Client Hub chat edit is in flight. Poll this after open_preview until status is "ready".',
+        'Current state of a preview session: status (starting/installing/ready/paused/…), preview URL, files changed since the live site, recent commits, and whether a Client Hub chat edit is in flight. Poll this every ~5 seconds after open_preview until status is "ready"; no need to call it after edits.',
+      inputSchema: { sessionId: sessionIdSchema },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    ({ sessionId }) => statusHandler({ sessionId })
+  );
+
+  // Panel-facing twin: hidden from the model, called by the preview app to
+  // refresh itself (and to keep the session alive while the user watches).
+  server.registerTool(
+    'app_preview_status',
+    {
+      title: 'Preview status (panel)',
+      description: 'Internal: used by the preview panel to refresh. Not for the model.',
       inputSchema: {
         sessionId: sessionIdSchema,
-        heartbeat: z
-          .boolean()
-          .optional()
-          .describe('Set by the preview app while the user is looking at it; keeps the session from idle-parking.'),
+        heartbeat: z.boolean().optional().describe('True while the user is looking at the panel.'),
       },
       annotations: { readOnlyHint: true, openWorldHint: false },
-      _meta: uiToolMeta(['app', 'model']),
+      _meta: appOnlyMeta(),
     },
-    async ({ sessionId, heartbeat }) => {
-      const [session] = await db.select().from(previewSession).where(eq(previewSession.id, sessionId)).limit(1);
-      if (!session) return fail(`No preview session "${sessionId}". Call open_preview.`);
-      if (!session.projectId || !projectFromGrant(ctx, session.projectId)) {
-        return fail("This preview belongs to a project you don't have access to.");
-      }
-      if (heartbeat && LIVE.has(session.status)) await touchActivity(session.id);
-      const payload = await previewStatusPayload(ctx, session);
-      const lines = [`Session ${session.id}: ${session.status}${session.error ? ` — ${session.error}` : ''}.`];
-      if (session.status === 'ready') lines.push(`Preview: ${payload.previewUrl}`);
-      if (payload.changedFiles.length) {
-        lines.push(
-          `${payload.changedFiles.length} unpublished change(s): ${payload.changedFiles.map((f) => f.path).slice(0, 15).join(', ')}`
-        );
-      }
-      if (payload.chatBusy) lines.push('A Client Hub chat edit is in flight; wait before writing.');
-      return ok(lines.join('\n'), payload);
-    }
+    statusHandler
   );
 
   server.registerTool(

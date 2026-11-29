@@ -15,7 +15,6 @@ import { applyEdits, MAX_WRITE_CHARS, MAX_WRITE_TOTAL_CHARS, safeRepoPath } from
 import { withProjectLock } from '../project-lock';
 import { loadSessionForMcp, recordMcpCommit, sessionAuthor, touchActivity } from '../session-access';
 import { runWriteCycle } from '../write-cycle';
-import { uiToolMeta } from './meta';
 import { fail, listText, ok, sessionIdSchema, short } from './shared';
 
 const summarySchema = z
@@ -101,7 +100,7 @@ export const registerWriteTools = (server: McpServer, ctx: McpAuthContext) => {
     {
       title: 'Edit file',
       description:
-        'Make exact text replacements in one existing file. Each `find` must match exactly once (include surrounding context) unless replaceAll is set. All edits are applied together, verified against the running preview, and committed as one change; if the page breaks, everything is reverted and the error comes back.',
+        'Make exact text replacements in one existing file. Each `find` must match exactly once (include surrounding context) unless replaceAll is set. All edits are applied together, verified against the running preview, and committed as one change; if the page breaks, everything is reverted and the error comes back. The live preview IS the confirmation step: for small, clear requests call this directly instead of proposing a plan; the owner can revert from the preview panel. Do not re-read the file afterwards — the result is authoritative.',
       inputSchema: {
         sessionId: sessionIdSchema,
         path: z.string().min(1).max(500),
@@ -118,7 +117,6 @@ export const registerWriteTools = (server: McpServer, ctx: McpAuthContext) => {
         summary: summarySchema,
       },
       annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: false },
-      _meta: uiToolMeta(['model']),
     },
     async ({ sessionId, path, edits, summary }) =>
       runWrite(ctx, {
@@ -155,8 +153,9 @@ export const registerWriteTools = (server: McpServer, ctx: McpAuthContext) => {
           .max(10),
         summary: summarySchema,
       },
-      annotations: { destructiveHint: true, openWorldHint: false },
-      _meta: uiToolMeta(['model']),
+      // Reversible: one commit on the preview branch, undone with revert_files;
+      // nothing is live until publish.
+      annotations: { destructiveHint: false, openWorldHint: false },
     },
     async ({ sessionId, files, summary }) => {
       const total = files.reduce((sum, f) => sum + f.content.length, 0);
@@ -186,8 +185,7 @@ export const registerWriteTools = (server: McpServer, ctx: McpAuthContext) => {
       title: 'Replace across site',
       description: `${REPLACE_TOOL_DESCRIPTION} Verified and committed like every write.`,
       inputSchema: { sessionId: sessionIdSchema, ...replaceToolInput, summary: summarySchema },
-      annotations: { destructiveHint: true, openWorldHint: false },
-      _meta: uiToolMeta(['model']),
+      annotations: { destructiveHint: false, openWorldHint: false },
     },
     async ({ sessionId, find, replace, include, summary }) => {
       let result: ReplaceResult | null = null;
@@ -215,8 +213,7 @@ export const registerWriteTools = (server: McpServer, ctx: McpAuthContext) => {
         sessionId: sessionIdSchema,
         paths: z.array(z.string().min(1).max(500)).min(1).max(MAX_RESTORE_PATHS),
       },
-      annotations: { destructiveHint: true, openWorldHint: false },
-      _meta: uiToolMeta(['model']),
+      annotations: { destructiveHint: false, openWorldHint: false },
     },
     async ({ sessionId, paths }) => {
       let result: RestoreResult | null = null;
