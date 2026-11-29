@@ -47,8 +47,16 @@ const resourceMeta = (host: HostKind) => {
   };
 };
 
+// Diagnostic: ChatGPT accepts every call yet reports "couldn't confirm the
+// connection"; the only outsized response is this 520 KB resource. Serve it a
+// small placeholder to see whether size is the blocker. (Temporary.)
+const CHATGPT_PLACEHOLDER_HTML = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Live preview</title>
+<style>body{margin:0;font:14px system-ui;color:#221f1c;background:#fff;padding:16px}a{color:#c2502f}</style></head>
+<body><p><b>Content Pilot</b> preview panel is loading in ChatGPT soon. For now, open the preview link the assistant gives you in a new tab.</p></body></html>`;
+
 export const registerAppResource = (server: McpServer, ctx: McpAuthContext) => {
   const host = hostKind(ctx.clientName);
+  const html = host === 'chatgpt' && process.env.MCP_CHATGPT_FULL_APP !== '1' ? CHATGPT_PLACEHOLDER_HTML : APP_HTML;
   server.registerResource(
     'pilot-preview-app',
     APP_RESOURCE_URI,
@@ -59,7 +67,7 @@ export const registerAppResource = (server: McpServer, ctx: McpAuthContext) => {
       _meta: resourceMeta(host),
     },
     async (uri) => ({
-      contents: [{ uri: uri.href, mimeType: APP_MIME, text: APP_HTML, _meta: resourceMeta(host) }],
+      contents: [{ uri: uri.href, mimeType: APP_MIME, text: html, _meta: resourceMeta(host) }],
     })
   );
 };

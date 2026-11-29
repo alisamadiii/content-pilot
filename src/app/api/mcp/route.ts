@@ -97,6 +97,14 @@ export const POST = async (request: Request) => {
 
   const response = await transport.handleRequest(upstream, { authInfo, parsedBody });
   let note = `client=${ctx.clientName}`;
+  if (probe?.method === 'initialize') {
+    const params = (parsedBody as { params?: { protocolVersion?: unknown; clientInfo?: unknown } }).params;
+    note += ` req=${JSON.stringify({ protocolVersion: params?.protocolVersion, clientInfo: params?.clientInfo })}`;
+  }
+  if (response.status < 400 && (probe?.method === 'resources/read' || probe?.method === 'tools/list')) {
+    const bytes = (await response.clone().text().catch(() => '')).length;
+    note += ` bytes=${bytes}`;
+  }
   if (response.status >= 400) {
     // A host we don't understand yet: keep the shapes (truncated) so the
     // container log explains the rejection. Bodies here are protocol frames,
