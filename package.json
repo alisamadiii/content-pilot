@@ -35,7 +35,6 @@
   },
   "devDependencies": {
     "@babel/parser": "^7.29.9",
-    "@modelcontextprotocol/ext-apps": "1.7.5",
     "@types/http-proxy": "^1.17.16",
     "@types/node": "^22.15.0",
     "@types/react": "^19.1.0",

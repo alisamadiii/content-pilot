@@ -1,4 +1,4 @@
-import { App, applyDocumentTheme, applyHostStyleVariables, PostMessageTransport } from '@modelcontextprotocol/ext-apps';
+import { applyHostTheme, McpAppBridge } from './bridge';
 
 /**
  * The in-chat preview app (MCP Apps view). Rendered by Claude.ai / ChatGPT in
@@ -60,7 +60,7 @@ const hint = $('hint');
 const publishBtn = $<HTMLButtonElement>('publish');
 const discardBtn = $<HTMLButtonElement>('discard');
 
-const app = new App({ name: 'content-pilot-preview', version: '1.0.0' }, {});
+const app = new McpAppBridge({ name: 'content-pilot-preview', version: '1.0.0' });
 
 let loadedUrl: string | null = null;
 let lastInteraction = Date.now();
@@ -87,12 +87,7 @@ const computeFrameAllowed = (): boolean | null => {
   return (csp.frameDomains ?? []).some((d) => originMatches(d, state.previewUrl!));
 };
 
-const applyTheme = () => {
-  const ctx = app.getHostContext();
-  if (!ctx) return;
-  if (ctx.theme) applyDocumentTheme(ctx.theme);
-  if (ctx.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
-};
+const applyTheme = () => applyHostTheme(app.getHostContext());
 
 const cardUrl = $('cardUrl');
 const copyBtn = $<HTMLButtonElement>('copy');
@@ -311,14 +306,23 @@ window.addEventListener('message', (event) => {
   if (event.source === frame.contentWindow) event.stopImmediatePropagation();
 }, true);
 
+// Hosts size the frame from this. Measure the content box, not the document:
+// the document stretches to whatever height the host already gave us, which
+// would feed back as an ever-growing frame.
+const root = $('app');
+const reportSize = () =>
+  app.sendSizeChanged({ width: Math.ceil(root.scrollWidth), height: Math.ceil(root.getBoundingClientRect().height) });
+new ResizeObserver(() => reportSize()).observe(root);
+
 render();
 void (async () => {
   try {
-    await app.connect(new PostMessageTransport(window.parent, window.parent));
+    await app.connect();
     applyTheme();
     const dm = app.getHostContext()?.availableDisplayModes ?? [];
     $('full').classList.toggle('hidden', !dm.includes('fullscreen'));
     state.frameAllowed = computeFrameAllowed();
+    reportSize();
   } catch (error) {
     state.lastError = `Could not connect to the chat host: ${error instanceof Error ? error.message : String(error)}`;
   }
