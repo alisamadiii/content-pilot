@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'crypto';
-import { and, eq, gt, isNull, lt, or } from 'drizzle-orm';
+import { and, desc, eq, gt, isNull, lt, max, or } from 'drizzle-orm';
 import { db } from '@/db';
 import {
   mcpOauthAuthzRequest,
@@ -204,6 +204,38 @@ export const revokeGrant = async (grantId: number) => {
     .update(mcpOauthToken)
     .set({ revokedAt: now })
     .where(and(eq(mcpOauthToken.grantId, grantId), isNull(mcpOauthToken.revokedAt)));
+};
+
+/** A user's live connections for the hub's Connected apps list, newest first. */
+export const listGrantsForSub = async (sub: string) => {
+  const rows = await db
+    .select({
+      id: mcpOauthGrant.id,
+      clientId: mcpOauthGrant.clientId,
+      clientName: mcpOauthClient.clientName,
+      allowedProjects: mcpOauthGrant.allowedProjects,
+      createdAt: mcpOauthGrant.createdAt,
+      lastUsedAt: max(mcpOauthToken.lastUsedAt),
+    })
+    .from(mcpOauthGrant)
+    .innerJoin(mcpOauthClient, eq(mcpOauthClient.id, mcpOauthGrant.clientId))
+    .leftJoin(mcpOauthToken, eq(mcpOauthToken.grantId, mcpOauthGrant.id))
+    .where(and(eq(mcpOauthGrant.sub, sub), isNull(mcpOauthGrant.revokedAt)))
+    .groupBy(mcpOauthGrant.id, mcpOauthClient.clientName)
+    .orderBy(desc(mcpOauthGrant.createdAt));
+  return rows.map(({ allowedProjects, ...row }) => ({
+    ...row,
+    clientName: row.clientName || 'MCP client',
+    allowedProjectIds: parseAllowlist(allowedProjects),
+  }));
+};
+
+/** Replaces the consent-time allowlist; null = unrestricted. Read on every call, so it applies right away. */
+export const setGrantAllowlist = async (grantId: number, allowedProjectIds: string[] | null) => {
+  await db
+    .update(mcpOauthGrant)
+    .set({ allowedProjects: allowedProjectIds ? JSON.stringify(allowedProjectIds) : null })
+    .where(eq(mcpOauthGrant.id, grantId));
 };
 
 // ---------------------------------------------------------------------------
