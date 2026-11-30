@@ -146,3 +146,13 @@ test('sessionPromptFor: Pro drops the page limits, keeps the secrets rule', asyn
   assert.match(pro, /never touch \.env files/);
   assert.match(pro, /Never guess the target/);
 });
+
+test('session prompt carries the MCP-style working rules on both tiers (2026-11-30)', async () => {
+  const { sessionPromptFor } = await import('./guardrails');
+  for (const tier of ['basic', 'pro'] as const) {
+    const prompt = sessionPromptFor(tier);
+    assert.ok(prompt.includes('How to work: small, unambiguous changes'));
+    assert.ok(prompt.includes('never re-read a file to check your own edit'));
+    assert.ok(prompt.includes('If one candidate clearly matches'));
+  }
+});

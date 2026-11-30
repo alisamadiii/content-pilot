@@ -6,5 +6,6 @@ workspace/
 .DS_Store
 tsconfig.tsbuildinfo
 src/mcp/app/generated/
+src/preview/generated/
 .playwright-mcp/
 .e2e-auth.json

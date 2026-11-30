@@ -70,3 +70,60 @@ test('sanitizeForClient strips worktree paths and loopback urls', () => {
     'Error in /src/pages/index.astro: fetch the preview server/about failed'
   );
 });
+
+test('history mode (Gemini per-message memory) uses conversation framing, not recovery', () => {
+  const recap = renderRecap(
+    [
+      { role: 'user', content: 'Make the hero blue', status: 'done', error: null },
+      { role: 'assistant', content: 'Done! Hero is blue.', status: 'done', error: null },
+    ],
+    'history'
+  );
+  assert.ok(recap);
+  assert.ok(recap.startsWith('Conversation so far'));
+  assert.ok(!recap.includes('technical restart'));
+  assert.ok(recap.includes('Client: Make the hero blue'));
+  assert.ok(recap.endsWith("The client's new message is below."));
+});
+
+test('history mode keeps up to 1200 chars per message (recovery keeps 400)', () => {
+  const content = `start ${'z'.repeat(1500)}`;
+  const history = renderRecap([{ role: 'assistant', content, status: 'done', error: null }], 'history');
+  const recovery = renderRecap([{ role: 'assistant', content, status: 'done', error: null }]);
+  const line = (r: string | null) => r!.split('\n').find((l) => l.startsWith('You: '))!;
+  assert.equal(line(history).length, 'You: '.length + 1200);
+  assert.equal(line(recovery).length, 'You: '.length + 400);
+});
+
+test('history mode drops oldest only past 12k chars total', () => {
+  const rows = Array.from({ length: 12 }, (_, i) => ({
+    role: 'user' as const,
+    content: `request ${i} ${'y'.repeat(800)}`,
+    status: 'done',
+    error: null,
+  }));
+  const recap = renderRecap(rows, 'history');
+  assert.ok(recap);
+  assert.ok(recap.includes('request 0 '));
+  assert.ok(recap.includes('request 11 '));
+});
+
+test('turns with a commit list the files they changed, capped at 8', () => {
+  const recap = renderRecap(
+    [
+      { role: 'user', content: 'Bigger title', status: 'done', error: null, files: ['src/pages/index.astro'] },
+      {
+        role: 'user',
+        content: 'Rebrand',
+        status: 'done',
+        error: null,
+        files: Array.from({ length: 10 }, (_, i) => `f${i}.css`),
+      },
+    ],
+    'history'
+  );
+  assert.ok(recap);
+  assert.ok(recap.includes('Client: Bigger title\n[changed: src/pages/index.astro]'));
+  assert.ok(recap.includes('f7.css, +2 more]'));
+  assert.ok(!recap.includes('f8.css'));
+});

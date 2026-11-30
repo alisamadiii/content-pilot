@@ -229,6 +229,9 @@ export const previewMessage = pgTable(
     // Cache reads inside input_tokens — the hub shows "N tokens · M cached".
     cacheReadTokens: integer('cache_read_tokens'),
     costUsd: doublePrecision('cost_usd'),
+    // Tool calls across every run of the message (incl. repairs): with the
+    // timestamps, how hard the model worked for the edit.
+    toolCalls: integer('tool_calls'),
     startedAt: timestamp('started_at'),
     finishedAt: timestamp('finished_at'),
     createdAt: timestamp('created_at').notNull().defaultNow(),

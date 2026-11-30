@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, writeFileSync } from 'fs';
 import { join, resolve } from 'path';
 import { config } from '../worker/config';
 import { previewConfig } from './config';
@@ -83,17 +83,18 @@ export const GEMINI_MAX_TURNS = 16;
 
 /**
  * The CLI's `chat-base-3` alias forces thinkingLevel HIGH on every gemini-3
- * model; flash-lite's own API default is minimal. LOW is plenty for
- * locate-and-edit and is the single biggest latency lever. Overriding the
+ * model; flash-lite's own API default is minimal. The level is the single
+ * biggest latency lever: SESSION_GEMINI_THINKING (default MEDIUM, was LOW
+ * until 2026-11-30, when owners found the chat less sharp than MCP). Overriding the
  * base alias (not the model's own) also covers the CLI's silent model
  * resolution (e.g. `gemini-3.1-flash-lite` → `gemini-3.5-flash-lite`); the
  * explicit entry pins whatever model name the env configures.
  */
-const modelAliases = (model: string) => ({
+const modelAliases = (model: string, thinkingLevel = 'MEDIUM') => ({
   'chat-base-3': {
     extends: 'chat-base',
     modelConfig: {
-      generateContentConfig: { thinkingConfig: { thinkingLevel: 'LOW' } },
+      generateContentConfig: { thinkingConfig: { thinkingLevel } },
     },
   },
   [model]: {
@@ -108,12 +109,21 @@ const modelAliases = (model: string) => ({
  * The CLI spawns it with the session clone as cwd — that is the server's
  * only input. Paths are absolute: settings live outside the repo.
  */
-export const pilotMcpServer = (root = process.cwd()) => ({
-  command: resolve(root, 'node_modules', '.bin', 'tsx'),
-  args: [resolve(root, 'src', 'preview', 'replace-mcp-server.ts')],
-  trust: true,
-  timeout: 30_000,
-});
+export const pilotMcpServer = (root = process.cwd()) => {
+  // Prebuilt bundle (scripts/build-replace-server.mjs) starts several times
+  // faster than tsx compiling the source on every chat message.
+  const bundle = resolve(root, 'src', 'preview', 'generated', 'replace-mcp-server.js');
+  return {
+    ...(existsSync(bundle)
+      ? { command: process.execPath, args: [bundle] }
+      : {
+          command: resolve(root, 'node_modules', '.bin', 'tsx'),
+          args: [resolve(root, 'src', 'preview', 'replace-mcp-server.ts')],
+        }),
+    trust: true,
+    timeout: 30_000,
+  };
+};
 
 export const buildGeminiSettings = (model: string, root = process.cwd()) => ({
   general: {
@@ -129,7 +139,7 @@ export const buildGeminiSettings = (model: string, root = process.cwd()) => ({
   tools: { core: GEMINI_CORE_TOOLS },
   model: { maxSessionTurns: GEMINI_MAX_TURNS, skipNextSpeakerCheck: true },
   experimental: { enableAgents: false, gemma: false },
-  modelConfigs: { aliases: modelAliases(model) },
+  modelConfigs: { aliases: modelAliases(model, previewConfig.geminiThinkingLevel) },
   mcpServers: { pilot: pilotMcpServer(root) },
 });
 

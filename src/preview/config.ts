@@ -28,10 +28,16 @@ export const previewConfig = {
   // Match the batch jobs model (haiku) — cheap + fast for content edits. Bump
   // via SESSION_CLAUDE_MODEL if a client's edits need a stronger model.
   claudeModel: process.env.SESSION_CLAUDE_MODEL || 'haiku',
+  // Extended-thinking budget per Claude turn; 0 turns thinking off. A small
+  // budget lets haiku plan multi-file edits instead of guessing.
+  claudeThinkingTokens: Number(process.env.SESSION_CLAUDE_THINKING_TOKENS ?? 4000) || 0,
   // Gemini is the default provider for unpaid projects. 3.1 Flash-Lite is the
   // cheap tier (1M context); plain `gemini-3.1-flash` is not offered on the
   // Gemini API — only the `-lite` variant is callable. Override via env.
   geminiModel: process.env.SESSION_GEMINI_MODEL || 'gemini-3.1-flash-lite',
+  // Gemini 3 thinking level (MINIMAL, LOW, MEDIUM, HIGH). MEDIUM trades a
+  // little latency for far fewer wrong-element and half-done edits.
+  geminiThinkingLevel: (process.env.SESSION_GEMINI_THINKING || 'MEDIUM').toUpperCase(),
   // Gemini emits token counts, not dollars — cost is computed from these.
   // Defaults track Gemini 3.1 Flash-Lite pricing (USD per 1M tokens); override
   // per model via env.

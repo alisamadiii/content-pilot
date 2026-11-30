@@ -221,6 +221,7 @@ export const syncRepo = async (params: {
     await git(dir, ['remote', 'set-url', 'origin', url]);
   }
 
+  await settlePushes(dir);
   await git(dir, ['fetch', 'origin', '--prune'], auth);
 
   const remoteHead = await git(
@@ -230,6 +231,22 @@ export const syncRepo = async (params: {
   );
 
   if (remoteHead.trim()) {
+    // Session edits are pushed after the reply (pushInBackground), possibly
+    // by another process. Never reset away local commits origin hasn't got:
+    // push them first (fast-forward only; a diverged branch falls through).
+    const ahead = await git(dir, [
+      'rev-list',
+      '--count',
+      `origin/${params.branch}..${params.branch}`,
+    ]).catch(() => '0');
+    if (Number(ahead) > 0) {
+      try {
+        await git(dir, ['push', 'origin', params.branch], auth);
+        await git(dir, ['fetch', 'origin', params.branch], auth);
+      } catch (error) {
+        console.warn(`[git] could not push ${ahead} local commit(s) on ${params.branch}: ${(error as Error).message}`);
+      }
+    }
     // Branch exists remotely — check it out and reset to it.
     await git(dir, ['checkout', '-B', params.branch, `origin/${params.branch}`]);
     await git(dir, ['reset', '--hard', `origin/${params.branch}`]);
@@ -317,6 +334,7 @@ export const resetBranchToDefault = async (params: {
   dir: string;
   branch: string;
 }) => {
+  await settlePushes(params.dir);
   const remote = await hasOrigin(params.dir);
   if (!remote) {
     // Upload workspace: local main is production — no fetch, no push.
@@ -350,6 +368,7 @@ export const squashIntoDefault = async (params: {
   message: string;
   author?: { name: string; email: string } | null;
 }): Promise<{ sha: string | null; changed: boolean; conflict: boolean }> => {
+  await settlePushes(params.dir);
   const auth = authFor(params.dir);
   // Committer is always the bot identity; --author (which beats the
   // GIT_AUTHOR_* env, unlike -c user.*) carries the owner. GitHub renders
@@ -432,39 +451,89 @@ export const commitAndPush = async (params: {
    * the GIT_AUTHOR_* env (the app bot).
    */
   author?: { name: string; email: string } | null;
+  /**
+   * Commit now, push after the caller replies (hub chat). Pushes are chained
+   * per workspace; every later git step here (commit, sync, reset, squash)
+   * settles them first, and a failed one is redone on the next commit.
+   */
+  pushLater?: boolean;
 }) => {
+  await settlePushes(params.dir);
   // Committer is always the bot identity; --author (which beats the
   // GIT_AUTHOR_* env, unlike -c user.*) carries the owner — GitHub shows
   // "owner authored and bot committed" on every session commit.
-  const identity = [
-    '-c',
-    `user.name=${config.gitAuthorName}`,
-    '-c',
-    `user.email=${config.gitAuthorEmail}`,
-  ];
   const authorFlag = params.author
     ? [`--author=${params.author.name} <${params.author.email}>`]
     : [];
-  const auth = authFor(params.dir);
   await git(params.dir, ['add', '-A']);
-  await git(params.dir, [...identity, 'commit', '-m', params.message, ...authorFlag]);
+  await git(params.dir, [...botIdentity(), 'commit', '-m', params.message, ...authorFlag]);
+  const sha = await git(params.dir, ['rev-parse', 'HEAD']);
   if (!(await hasOrigin(params.dir))) {
     // Upload workspace: the local commit is the whole story.
-    return git(params.dir, ['rev-parse', 'HEAD']);
+    return sha;
   }
+  if (params.pushLater) {
+    pushInBackground(params.dir, params.branch);
+    return sha;
+  }
+  await pushBranch(params.dir, params.branch);
+  return git(params.dir, ['rev-parse', 'HEAD']);
+};
+
+const botIdentity = () => [
+  '-c',
+  `user.name=${config.gitAuthorName}`,
+  '-c',
+  `user.email=${config.gitAuthorEmail}`,
+];
+
+/** Pushes `branch`, rebasing once when the remote branch moved under us. */
+const pushBranch = async (dir: string, branch: string) => {
+  const auth = authFor(dir);
   try {
-    await git(params.dir, ['push', '-u', 'origin', params.branch], auth);
+    await git(dir, ['push', '-u', 'origin', branch], auth);
   } catch (error) {
     // Only a branch that already exists remotely can have moved under us —
     // rebase once and retry. For a brand-new branch, rethrow the real error.
-    const remoteHead = await git(
-      params.dir,
-      ['ls-remote', '--heads', 'origin', params.branch],
-      auth
-    );
+    const remoteHead = await git(dir, ['ls-remote', '--heads', 'origin', branch], auth);
     if (!remoteHead.trim()) throw error;
-    await git(params.dir, [...identity, 'pull', '--rebase', 'origin', params.branch], auth);
-    await git(params.dir, ['push', '-u', 'origin', params.branch], auth);
+    await git(dir, [...botIdentity(), 'pull', '--rebase', 'origin', branch], auth);
+    await git(dir, ['push', '-u', 'origin', branch], auth);
   }
-  return git(params.dir, ['rev-parse', 'HEAD']);
+};
+
+/** In-flight background pushes per workspace dir (this process only). */
+const pendingPushes = new Map<string, { branch: string; push: Promise<boolean> }>();
+
+/**
+ * Plain push (no rebase: the next agent run may be editing the tree). A
+ * failure is remembered and settlePushes redoes it with the full
+ * pushBranch once the tree is quiet.
+ */
+const pushInBackground = (dir: string, branch: string) => {
+  const previous = pendingPushes.get(dir)?.push ?? Promise.resolve(true);
+  const push = previous.then(() =>
+    git(dir, ['push', '-u', 'origin', branch], authFor(dir)).then(
+      () => true,
+      (error: Error) => {
+        console.warn(`[git] background push of ${branch} failed, retrying on the next git step: ${error.message}`);
+        return false;
+      }
+    )
+  );
+  const entry = { branch, push };
+  pendingPushes.set(dir, entry);
+  // Failed entries stay so settlePushes redoes them.
+  void push.then((ok) => {
+    if (ok && pendingPushes.get(dir) === entry) pendingPushes.delete(dir);
+  });
+};
+
+/** Waits for this workspace's background pushes; redoes a failed one with rebase. */
+export const settlePushes = async (dir: string) => {
+  const entry = pendingPushes.get(dir);
+  if (!entry) return;
+  const ok = await entry.push;
+  if (pendingPushes.get(dir) === entry) pendingPushes.delete(dir);
+  if (!ok) await pushBranch(dir, entry.branch);
 };

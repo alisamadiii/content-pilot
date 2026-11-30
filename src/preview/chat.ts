@@ -29,7 +29,7 @@ import type { ClaudeUsage } from './usage';
 import { previewConfig } from './config';
 import { emitEvent, emitEvents } from './events';
 import { writeGeminiSystemPrompt } from './gemini-system-prompt';
-import { RECAP_MAX_MESSAGES, renderRecap, sanitizeForClient } from './recap';
+import { RECAP_MAX_MESSAGES, type RecapMode, renderRecap, sanitizeForClient } from './recap';
 import { buildRepoContext } from './repo-context';
 import { looksLikeUndo, UNDO_REPLY } from './undo-guard';
 import { claimsChange, HONESTY_REPAIR_PROMPT } from './honesty';
@@ -101,7 +101,9 @@ export const cancelSession = (sessionId: string): boolean => {
  */
 const buildRecap = async (
   sessionId: string,
-  beforeMessageId: number
+  beforeMessageId: number,
+  mode: RecapMode,
+  dir: string
 ): Promise<string | null> => {
   const rows = await db
     .select({
@@ -109,6 +111,7 @@ const buildRecap = async (
       content: previewMessage.content,
       status: previewMessage.status,
       error: previewMessage.error,
+      commitSha: previewMessage.commitSha,
     })
     .from(previewMessage)
     .where(
@@ -120,7 +123,15 @@ const buildRecap = async (
     )
     .orderBy(desc(previewMessage.id))
     .limit(RECAP_MAX_MESSAGES);
-  return renderRecap(rows.reverse());
+  const withFiles = await Promise.all(
+    rows.reverse().map(async ({ commitSha, ...row }) => {
+      if (!commitSha) return row;
+      // Local object lookup, no network. A pruned commit just loses its list.
+      const files = await git(dir, ['show', '--name-only', '--format=', commitSha]).catch(() => '');
+      return { ...row, files: files.split('\n').filter(Boolean) };
+    })
+  );
+  return renderRecap(withFiles, mode);
 };
 
 /** The owner's last few finished requests, newest first. */
@@ -318,6 +329,10 @@ const processMessage = async (row: MessageRow) => {
       provider === 'gemini'
         ? await writeGeminiSystemPrompt(row.sessionId, repo, sessionPrompt)
         : undefined;
+    // Claude's preset prompt has no page map: append the same repo facts the
+    // Gemini prompt carries, so it goes straight to the right file.
+    const agentPrompt =
+      provider === 'gemini' || !repo.text ? sessionPrompt : `${sessionPrompt}\n\n${repo.text}`;
     // "/skill-name …" messages: Claude's harness expands repo skills itself;
     // for Gemini the supervisor inlines the SKILL.md (see ./skills).
     let skillBlock = '';
@@ -409,8 +424,8 @@ const processMessage = async (row: MessageRow) => {
     // No resumable CLI session but prior finished messages exist (e.g. the
     // first run was killed before writing its transcript) — replay the DB
     // transcript so the fresh run keeps the conversation.
-    const withRecap = async (base: string) => {
-      const recap = await buildRecap(row.sessionId, row.id);
+    const withRecap = async (base: string, mode: RecapMode) => {
+      const recap = await buildRecap(row.sessionId, row.id, mode, session.dir);
       return recap ? `${recap}\n\n---\n\n${base}` : base;
     };
 
@@ -426,11 +441,11 @@ const processMessage = async (row: MessageRow) => {
 
     let run = await runAgent({
       cwd: session.dir,
-      prompt: resumeId ? prompt : await withRecap(prompt),
+      prompt: resumeId ? prompt : await withRecap(prompt, provider === 'gemini' ? 'history' : 'recovery'),
       claudeSessionId: resumeId,
       signal: cancelController.signal,
       systemPromptPath,
-      sessionPrompt,
+      sessionPrompt: agentPrompt,
       onEvent,
     });
 
@@ -449,11 +464,11 @@ const processMessage = async (row: MessageRow) => {
       );
       run = await runAgent({
         cwd: session.dir,
-        prompt: await withRecap(prompt),
+        prompt: await withRecap(prompt, 'recovery'),
         claudeSessionId: null,
         signal: cancelController.signal,
         systemPromptPath,
-        sessionPrompt,
+        sessionPrompt: agentPrompt,
         onEvent,
       });
     }
@@ -545,7 +560,7 @@ const processMessage = async (row: MessageRow) => {
         claudeSessionId,
         signal: cancelController.signal,
         systemPromptPath,
-        sessionPrompt,
+        sessionPrompt: agentPrompt,
         onEvent,
       });
       usage = addUsage(usage, honest.usage, !costIsCumulative);
@@ -655,7 +670,7 @@ const processMessage = async (row: MessageRow) => {
           claudeSessionId,
           signal: cancelController.signal,
           systemPromptPath,
-          sessionPrompt,
+          sessionPrompt: agentPrompt,
           onEvent,
         });
         usage = addUsage(usage, repair.usage, !costIsCumulative);
@@ -712,6 +727,8 @@ const processMessage = async (row: MessageRow) => {
         dir: session.dir,
         branch: sessionRow.branch,
         message: `AI session edit: ${commitTitle(row.content)}`,
+        // The client sees "done" without waiting on GitHub.
+        pushLater: true,
         author:
           sessionRow.commitAuthorName && sessionRow.commitAuthorEmail
             ? {
@@ -725,7 +742,7 @@ const processMessage = async (row: MessageRow) => {
 
     await finishMessage(
       row,
-      { status: 'done', commitSha: sha, ...usage },
+      { status: 'done', commitSha: sha, ...usage, toolCalls },
       scrubSkillJargon(resultText, invocation?.name ?? null) || 'Done.',
       costIsCumulative
     );

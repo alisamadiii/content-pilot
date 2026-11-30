@@ -123,6 +123,9 @@ export const runSessionClaude = async (params: {
     options: {
       cwd: params.cwd,
       model: previewConfig.claudeModel,
+      ...(previewConfig.claudeThinkingTokens > 0
+        ? { thinking: { type: 'enabled' as const, budgetTokens: previewConfig.claudeThinkingTokens } }
+        : {}),
       systemPrompt: { type: 'preset', preset: 'claude_code', append: params.sessionPrompt ?? SESSION_PROMPT },
       allowedTools: ['Read', 'Edit', 'Write', 'Glob', 'Grep', REPLACE_TOOL_NAME],
       mcpServers: { pilot: pilotTools(params.cwd) },

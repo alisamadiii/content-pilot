@@ -37,7 +37,9 @@ test('token diet: no narration, no dir tree, no plan/agents, turn cap, skip next
   assert.equal(s.privacy.usageStatisticsEnabled, false);
 });
 
-test('model aliases force LOW thinking on the gemini-3 base and pin the configured model', async () => {
+// DELIBERATELY UPDATED 2026-11-30: default thinking LOW → MEDIUM (chat
+// smartness pass); the level is now SESSION_GEMINI_THINKING-configurable.
+test('model aliases force MEDIUM thinking (was LOW) on the gemini-3 base and pin the configured model', async () => {
   const { buildGeminiSettings } = await import('./gemini-setup');
   const aliases = buildGeminiSettings('gemini-x').modelConfigs.aliases as Record<string, {
     extends: string;
@@ -45,7 +47,7 @@ test('model aliases force LOW thinking on the gemini-3 base and pin the configur
   }>;
   assert.equal(aliases['chat-base-3'].extends, 'chat-base');
   assert.deepEqual(aliases['chat-base-3'].modelConfig, {
-    generateContentConfig: { thinkingConfig: { thinkingLevel: 'LOW' } },
+    generateContentConfig: { thinkingConfig: { thinkingLevel: 'MEDIUM' } },
   });
   assert.equal(aliases['gemini-x'].extends, 'chat-base-3');
   assert.deepEqual(aliases['gemini-x'].modelConfig, { model: 'gemini-x' });
@@ -109,4 +111,18 @@ test('tools.core lists the pilot MCP tool under the CLI registry name, or the mo
   for (const name of ['read_file', 'replace', 'write_file', 'glob', 'grep_search', 'list_directory']) {
     assert.ok(s.tools.core.includes(name), name);
   }
+});
+
+test('pilot MCP server runs the prebuilt bundle with node when it exists (2026-11-30)', async () => {
+  const { mkdirSync } = await import('fs');
+  const { pilotMcpServer } = await import('./gemini-setup');
+  const root = mkdtempSync(join(tmpdir(), 'cp-bundle-'));
+  mkdirSync(join(root, 'src', 'preview', 'generated'), { recursive: true });
+  writeFileSync(join(root, 'src', 'preview', 'generated', 'replace-mcp-server.js'), '');
+  assert.deepEqual(pilotMcpServer(root), {
+    command: process.execPath,
+    args: [join(root, 'src', 'preview', 'generated', 'replace-mcp-server.js')],
+    trust: true,
+    timeout: 30_000,
+  });
 });
