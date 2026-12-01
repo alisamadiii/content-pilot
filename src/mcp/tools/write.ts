@@ -1,5 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { existsSync } from 'fs';
 import { mkdir, readFile, writeFile } from 'fs/promises';
 import { dirname, join } from 'path';
 import { z } from 'zod';
@@ -11,6 +12,7 @@ import { MAX_RESTORE_PATHS, restoreFiles, type RestoreResult } from '@/preview/r
 import { repoDir } from '@/worker/git';
 import { replaceToolInput } from '@/preview/replace-mcp-server';
 import type { McpAuthContext } from '../auth-context';
+import { fetchImage, MCP_IMAGE_MAX_BYTES, pathForImage } from '../fetch-image';
 import { applyEdits, MAX_WRITE_CHARS, MAX_WRITE_TOTAL_CHARS, safeRepoPath } from '../files';
 import { withProjectLock } from '../project-lock';
 import { loadSessionForMcp, recordMcpCommit, sessionAuthor, touchActivity } from '../session-access';
@@ -175,6 +177,71 @@ export const registerWriteTools = (server: McpServer, ctx: McpAuthContext) => {
             await writeFile(full, target.content, 'utf8');
           }
         },
+      });
+    }
+  );
+
+  server.registerTool(
+    'upload_image',
+    {
+      title: 'Upload image',
+      description:
+        "Save an image into the site (new file or replacing an existing one) in one verified commit. Use it whenever the user attaches a photo or gives an image link: pass the attached file as `image` (ChatGPT) or an https link as `url`. Keep the existing file's path to replace it in place (e.g. the current owner photo), so nothing else has to change; the extension is matched to the real image type and the result says if the path changed. JPG, PNG, WebP or GIF, up to 10 MB. If you cannot pass the attached file, ask the user for a public https link to the image.",
+      inputSchema: {
+        sessionId: sessionIdSchema,
+        path: z.string().min(1).max(500).describe('Repo path to write, e.g. "src/assets/owners/josh.webp".'),
+        image: z
+          .object({
+            download_url: z.string(),
+            file_id: z.string(),
+            mime_type: z.string().optional(),
+            file_name: z.string().optional(),
+          })
+          .strict()
+          .optional()
+          .describe('The image the user attached in the chat.'),
+        url: z.string().max(2000).optional().describe('A public https link to the image, when there is no attached file.'),
+        summary: summarySchema,
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+      _meta: { 'openai/fileParams': ['image'] },
+    },
+    async ({ sessionId, path, image, url, summary }) => {
+      const source = image?.download_url ?? url;
+      if (!source) {
+        return fail('Pass the attached image as `image`, or a public https link as `url`. If you cannot attach the file, ask the user for a link to the image.');
+      }
+      let fetched;
+      try {
+        fetched = await fetchImage(source);
+      } catch (error) {
+        return fail(error instanceof Error ? error.message : 'Could not download the image.');
+      }
+      const target = pathForImage(path, fetched.ext);
+      let replaced = false;
+      return runWrite(ctx, {
+        sessionId,
+        summary,
+        commitMessage: `Upload ${target}: ${summary}`,
+        apply: async (dir) => {
+          const checked = safeRepoPath(dir, target);
+          if (!checked.ok) throw new Error(checked.error);
+          const full = join(dir, checked.path);
+          replaced = existsSync(full);
+          await mkdir(dirname(full), { recursive: true });
+          await writeFile(full, fetched.bytes);
+        },
+        extra: () => ({ path: target, bytes: fetched.bytes.byteLength, mime: fetched.mime, replaced }),
+        describe: () =>
+          [
+            `${replaced ? 'Replaced' : 'Added'} ${target} (${fetched.mime}, ${Math.round(fetched.bytes.byteLength / 1024)} KB).`,
+            target !== path
+              ? `The image is a ${fetched.ext.toUpperCase()}, so it was saved as ${target} instead of ${path}: update every reference to the old path (search_files), and the old file is still there.`
+              : '',
+            fetched.bytes.byteLength > 1024 * 1024 ? 'It is over 1 MB; that is fine for the preview but a smaller export loads faster.' : '',
+          ]
+            .filter(Boolean)
+            .join(' '),
       });
     }
   );

@@ -41,7 +41,7 @@ const APP_ONLY_TOOLS = ['app_preview_status'];
 const EXPECTED_TOOLS = [
   'app_preview_status', 'close_preview', 'edit_file', 'get_preview_status', 'get_site_overview', 'get_skill', 'list_changes',
   'list_files', 'list_projects', 'open_preview', 'publish', 'read_file', 'replace_in_files', 'revert_files',
-  'search_files', 'write_files',
+  'search_files', 'upload_image', 'write_files',
 ];
 
 test('initialize advertises name, icons (same-origin) and short instructions', async () => {
@@ -108,7 +108,7 @@ test('only open_preview and publish render the panel; status/write tools carry n
 test('write tools are reversible (not destructive); publish and close are the destructive ones', async () => {
   const { client, server } = await connect();
   const byName = new Map((await client.listTools()).tools.map((t) => [t.name, t]));
-  for (const name of ['edit_file', 'write_files', 'replace_in_files', 'revert_files']) {
+  for (const name of ['edit_file', 'write_files', 'replace_in_files', 'revert_files', 'upload_image']) {
     assert.equal(byName.get(name)!.annotations!.destructiveHint, false, name);
     assert.equal(byName.get(name)!.annotations!.readOnlyHint, false, name);
   }
@@ -159,4 +159,17 @@ test('MCP tools carry no editing rules or tier gates any more (2026-12-01)', asy
   const read = (await import('./tools/read')) as Record<string, unknown>;
   assert.equal(read.editingRulesFor, undefined);
   assert.equal(read.EDITING_RULES, undefined);
+});
+
+test('upload_image takes ChatGPT chat attachments via openai/fileParams (2026-12-01)', async () => {
+  const { client, server } = await connect();
+  const tool = (await client.listTools()).tools.find((t) => t.name === 'upload_image')!;
+  assert.deepEqual((tool._meta as Record<string, unknown>)['openai/fileParams'], ['image']);
+  const props = (tool.inputSchema as { properties: Record<string, { properties?: Record<string, unknown>; required?: string[]; additionalProperties?: boolean }> }).properties;
+  assert.deepEqual(Object.keys(props.image.properties!).sort(), ['download_url', 'file_id', 'file_name', 'mime_type']);
+  assert.deepEqual([...props.image.required!].sort(), ['download_url', 'file_id']);
+  assert.equal(props.image.additionalProperties, false);
+  assert.ok(props.url);
+  await client.close();
+  await server.close();
 });
