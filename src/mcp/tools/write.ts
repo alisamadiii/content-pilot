@@ -12,9 +12,13 @@ import { MAX_RESTORE_PATHS, restoreFiles, type RestoreResult } from '@/preview/r
 import { repoDir } from '@/worker/git';
 import { replaceToolInput } from '@/preview/replace-mcp-server';
 import type { McpAuthContext } from '../auth-context';
-import { fetchImage, type FetchedImage, pathForImage } from '../fetch-image';
+import { fetchImage, type FetchedImage, imageFromBytes, pathForImage } from '../fetch-image';
 import { mcpPublicUrl } from '../config';
-import { signUploadToken, UPLOAD_TOKEN_TTL_SECONDS } from '../upload-token';
+import { signUploadToken, UPLOAD_TOKEN_TTL_SECONDS, verifyUploadToken } from '../upload-token';
+import { appOnlyMeta, uiToolMeta } from './meta';
+import { db } from '@/db';
+import { previewSession } from '@/db/schema';
+import { eq } from 'drizzle-orm';
 import { applyEdits, MAX_WRITE_CHARS, MAX_WRITE_TOTAL_CHARS, safeRepoPath } from '../files';
 import { withProjectLock } from '../project-lock';
 import { loadSessionForMcp, recordMcpCommit, sessionAuthor, type SessionRow, touchActivity } from '../session-access';
@@ -228,7 +232,7 @@ export const registerWriteTools = (server: McpServer, ctx: McpAuthContext) => {
     {
       title: 'Upload image',
       description:
-        "Save an image into the site (new file or replacing an existing one) in one verified commit. Use it whenever the user attaches a photo or gives an image link: pass the attached file as `image` (ChatGPT) or an https link as `url`. Keep the existing file's path to replace it in place (e.g. the current owner photo), so nothing else has to change; the extension is matched to the real image type and the result says if the path changed. JPG, PNG, WebP or GIF, up to 10 MB. If you cannot pass the attached file (Claude), call it with neither: it returns an upload link to give the user.",
+        "Save an image into the site (new file or replacing an existing one) in one verified commit. Use it whenever the user attaches a photo or gives an image link: pass the attached file as `image` (ChatGPT) or an https link as `url`. Keep the existing file's path to replace it in place (e.g. the current owner photo), so nothing else has to change; the extension is matched to the real image type and the result says if the path changed. JPG, PNG, WebP or GIF, up to 10 MB. If you cannot pass the attached file (Claude), call it with neither: an upload box appears in the chat (plus a fallback link) and the user drops the photo there.",
       inputSchema: {
         sessionId: sessionIdSchema,
         path: z.string().min(1).max(500).describe('Repo path to write, e.g. "src/assets/owners/josh.webp".'),
@@ -246,20 +250,29 @@ export const registerWriteTools = (server: McpServer, ctx: McpAuthContext) => {
         summary: summarySchema,
       },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
-      _meta: { 'openai/fileParams': ['image'] },
+      _meta: { ...uiToolMeta(['model', 'app']), 'openai/fileParams': ['image'] },
     },
     async ({ sessionId, path, image, url, summary }) => {
       const source = image?.download_url ?? url;
       if (!source) {
-        // Claude can't pass chat attachments to tools: hand the user a link instead.
+        // Claude can't pass chat attachments to tools: the panel shows an
+        // upload box (app_upload_image), with a link as the fallback.
         const access = await loadSessionForMcp(ctx, sessionId, { requireReady: true });
         if (!access.ok) return fail(access.error);
         const token = signUploadToken({ sid: sessionId, path, summary, client: ctx.clientName });
-        if (!token) return fail('Image upload links are not configured on this server. Ask the user for a public https link to the image.');
+        if (!token) return fail('Image uploads are not configured on this server. Ask the user for a public https link to the image.');
         const link = `${mcpPublicUrl()}/mcp/upload/${token}`;
         return ok(
-          `Give the user this link to upload the image (valid 30 minutes): ${link}\nIt saves to ${path} in this preview (the extension follows the real image type). When they say it's uploaded, call list_changes to confirm, then carry on.`,
-          { uploadUrl: link, path, expiresInSeconds: UPLOAD_TOKEN_TTL_SECONDS }
+          `An upload box for ${path} is now showing in the chat: tell the user to drop the photo there (it saves into this preview; the panel tells you when it's done). If they can't see the box, give them this link instead (valid 30 minutes): ${link}`,
+          {
+            sessionId,
+            projectName: access.project.name,
+            status: access.session.status,
+            uploadToken: token,
+            uploadUrl: link,
+            path,
+            expiresInSeconds: UPLOAD_TOKEN_TTL_SECONDS,
+          }
         );
       }
       let fetched: FetchedImage;
@@ -271,6 +284,37 @@ export const registerWriteTools = (server: McpServer, ctx: McpAuthContext) => {
       const access = await loadSessionForMcp(ctx, sessionId, { requireReady: true });
       if (!access.ok) return fail(access.error);
       return saveImageToSession(access.session, ctx.clientName, { path, image: fetched, summary });
+    }
+  );
+
+  // The panel's upload box (Claude can't hand chat attachments to tools). The
+  // signed token from upload_image is the authorization: one session, one path.
+  server.registerTool(
+    'app_upload_image',
+    {
+      title: 'Upload image (panel)',
+      description: 'Internal: used by the preview panel upload box. Not for the model.',
+      inputSchema: {
+        token: z.string().min(10).max(4000),
+        data: z.string().min(1).max(14_500_000).describe('Base64 image bytes.'),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+      _meta: appOnlyMeta(),
+    },
+    async ({ token, data }) => {
+      const payload = verifyUploadToken(token);
+      if (!payload) return fail('This upload box has expired. Ask the AI for a new one.');
+      let image: FetchedImage;
+      try {
+        image = imageFromBytes(new Uint8Array(Buffer.from(data, 'base64')));
+      } catch (error) {
+        return fail(error instanceof Error ? error.message : 'That file is not an image.');
+      }
+      const [session] = await db.select().from(previewSession).where(eq(previewSession.id, payload.sid)).limit(1);
+      if (!session || session.status !== 'ready' || !session.port) {
+        return fail('The preview is not running. Ask the AI to open the preview again.');
+      }
+      return saveImageToSession(session, payload.client, { path: payload.path, image, summary: payload.summary });
     }
   );
 

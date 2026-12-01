@@ -35,11 +35,11 @@ const connect = async () => {
 };
 
 /** Tools whose results render the preview panel. Adding one means another panel per call. */
-const UI_TOOLS = ['open_preview', 'publish'];
+const UI_TOOLS = ['open_preview', 'publish', 'upload_image'];
 /** Tools only the panel may call (hidden from the model). */
-const APP_ONLY_TOOLS = ['app_preview_status'];
+const APP_ONLY_TOOLS = ['app_preview_status', 'app_upload_image'];
 const EXPECTED_TOOLS = [
-  'app_preview_status', 'close_preview', 'edit_file', 'get_preview_status', 'get_site_overview', 'get_skill', 'list_changes',
+  'app_preview_status', 'app_upload_image', 'close_preview', 'edit_file', 'get_preview_status', 'get_site_overview', 'get_skill', 'list_changes',
   'list_files', 'list_projects', 'open_preview', 'publish', 'read_file', 'replace_in_files', 'revert_files',
   'search_files', 'upload_image', 'write_files',
 ];
@@ -84,7 +84,7 @@ test('every tool declares all three safety hints ChatGPT requires, a title and a
   await server.close();
 });
 
-test('only open_preview and publish render the panel; status/write tools carry no UI meta', async () => {
+test('only open_preview, publish and upload_image render the panel; status/write tools carry no UI meta', async () => {
   const { client, server } = await connect();
   for (const tool of (await client.listTools()).tools) {
     const meta = (tool._meta ?? {}) as Record<string, any>;
@@ -180,4 +180,16 @@ test('several websites: instructions and list_projects say ask, never auto-pick 
   const { PICK_ONE } = await import('./tools/projects');
   assert.match(PICK_ONE, /ask which one to open/);
   assert.match(PICK_ONE, /Do not pick one yourself/);
+});
+
+test('app_upload_image refuses a bad or expired token before touching anything (2026-12-01)', async () => {
+  const { client, server } = await connect();
+  const result = (await client.callTool({ name: 'app_upload_image', arguments: { token: 'not-a-real-token', data: 'AAAA' } })) as {
+    isError?: boolean;
+    content: Array<{ type: string; text?: string }>;
+  };
+  assert.equal(result.isError, true);
+  assert.match(result.content[0].text ?? '', /expired/);
+  await client.close();
+  await server.close();
 });

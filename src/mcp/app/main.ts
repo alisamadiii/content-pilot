@@ -24,6 +24,8 @@ interface State {
   frameAllowed: boolean | null;
   device: 'desktop' | 'tablet' | 'mobile';
   published: boolean;
+  /** Pending upload box from upload_image (Claude can't pass attachments). */
+  upload: { token: string; path: string } | null;
 }
 
 const state: State = {
@@ -40,6 +42,7 @@ const state: State = {
   frameAllowed: null,
   device: 'desktop',
   published: false,
+  upload: null,
 };
 
 const BOOTING = new Set(['starting', 'installing', 'restarting']);
@@ -59,6 +62,15 @@ const changesTitle = $('changesTitle');
 const hint = $('hint');
 const publishBtn = $<HTMLButtonElement>('publish');
 const discardBtn = $<HTMLButtonElement>('discard');
+
+const uploadEl = $('upload');
+const upFile = $<HTMLInputElement>('upFile');
+const upThumb = $<HTMLImageElement>('upThumb');
+const upTitle = $('upTitle');
+const upPath = $('upPath');
+const upMsg = $('upMsg');
+const upSend = $<HTMLButtonElement>('upSend');
+const drop = $('drop');
 
 const app = new McpAppBridge({ name: 'content-pilot-preview', version: '1.0.0' });
 
@@ -164,6 +176,8 @@ const render = () => {
     li.append(st, path);
     changesEl.append(li);
   }
+  uploadEl.classList.toggle('hidden', !state.upload);
+  if (state.upload) upPath.textContent = state.upload.path;
   publishBtn.disabled = !state.canPublish || state.published;
   discardBtn.disabled = n === 0 || state.published || state.chatBusy;
   hint.textContent = state.lastError
@@ -195,6 +209,9 @@ const absorb = (sc: Record<string, unknown> | undefined, isError: boolean, text?
   if (typeof sc.chatBusy === 'boolean') state.chatBusy = sc.chatBusy;
   if (typeof sc.canPublish === 'boolean') state.canPublish = sc.canPublish;
   if (sc.status === 'published' || sc.merged !== undefined) state.published = true;
+  if (typeof sc.uploadToken === 'string' && typeof sc.path === 'string') {
+    state.upload = { token: sc.uploadToken, path: sc.path };
+  }
   if (typeof sc.sha === 'string' && sc.sha && sc.sha !== lastSha) {
     lastSha = sc.sha;
     frameWrap.classList.remove('flash');
@@ -237,6 +254,95 @@ const schedulePoll = (ms: number) => {
 const say = (text: string) => {
   lastInteraction = Date.now();
   void app.sendMessage({ role: 'user', content: [{ type: 'text', text }] }).catch(() => undefined);
+};
+
+// --- upload box -----------------------------------------------------------
+
+const MIME_BY_EXT: Record<string, string> = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp' };
+const MAX_SIDE = 2400;
+let chosen: File | null = null;
+
+/**
+ * Shrinks the photo (longest side 2400px) and re-encodes it as the target
+ * path's type, so the file keeps its name and the base64 trip through the
+ * host stays small. GIFs and anything the browser can't decode go as-is.
+ */
+const prepareImage = async (file: File, path: string): Promise<Blob> => {
+  const want = MIME_BY_EXT[path.split('.').pop()?.toLowerCase() ?? ''];
+  if (!want || file.type === 'image/gif') return file;
+  try {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height));
+    if (scale === 1 && file.type === want && file.size < 1_500_000) return file;
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, want, 0.86));
+    return blob ?? file;
+  } catch {
+    return file;
+  }
+};
+
+const toBase64 = (blob: Blob) =>
+  new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).replace(/^data:[^,]*,/, ''));
+    reader.onerror = () => reject(new Error('Could not read the file.'));
+    reader.readAsDataURL(blob);
+  });
+
+const setUpMsg = (text: string, kind: '' | 'err' | 'ok' = '') => {
+  upMsg.textContent = text;
+  upMsg.className = `msg${kind ? ` ${kind}` : ''}`;
+};
+
+const pickFile = (file: File | undefined) => {
+  if (!file) return;
+  lastInteraction = Date.now();
+  chosen = file;
+  upThumb.src = URL.createObjectURL(file);
+  upThumb.classList.remove('hidden');
+  upTitle.textContent = file.name;
+  upSend.disabled = false;
+  setUpMsg('');
+};
+
+upFile.onchange = () => pickFile(upFile.files?.[0]);
+drop.ondragover = (event) => {
+  event.preventDefault();
+  drop.classList.add('over');
+};
+drop.ondragleave = () => drop.classList.remove('over');
+drop.ondrop = (event) => {
+  event.preventDefault();
+  drop.classList.remove('over');
+  pickFile(event.dataTransfer?.files?.[0]);
+};
+upSend.onclick = async () => {
+  if (!chosen || !state.upload) return;
+  const { token, path } = state.upload;
+  upSend.disabled = true;
+  setUpMsg('Uploading…');
+  try {
+    const data = await toBase64(await prepareImage(chosen, path));
+    const result = await app.callServerTool({ name: 'app_upload_image', arguments: { token, data } });
+    const text = result.content?.find((c) => c.type === 'text')?.text;
+    if (result.isError) throw new Error(text || 'Upload failed.');
+    const sc = (result.structuredContent ?? {}) as Record<string, unknown>;
+    const saved = typeof sc.path === 'string' ? sc.path : path;
+    absorb(sc, false, text);
+    state.upload = null;
+    chosen = null;
+    render();
+    setUpMsg('');
+    say(`I uploaded the photo in the upload box. It's saved as ${saved} in the preview.`);
+    schedulePoll(800);
+  } catch (error) {
+    setUpMsg(error instanceof Error ? error.message : 'Upload failed.', 'err');
+    upSend.disabled = false;
+  }
 };
 
 // --- wiring ---------------------------------------------------------------

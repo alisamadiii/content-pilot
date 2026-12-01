@@ -60,6 +60,14 @@ iframe { width: 100%; height: 100%; border: 0; display: block; }
 .changes li { display: flex; gap: 8px; padding: 2px 0; }
 .changes .st { width: 1.2em; color: var(--muted); } .changes .st.A { color: var(--ok); } .changes .st.D { color: var(--err); } .changes .st.M { color: var(--accent-text); }
 .hint { color: var(--muted); font-size: 12px; margin-top: 6px; }
+.upload { padding: 12px 10px; border-bottom: 1px solid var(--line); }
+.drop { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 150px; border: 1px dashed var(--line-strong); border-radius: var(--radius); background: var(--canvas); cursor: pointer; text-align: center; padding: 14px; color: var(--muted); }
+.drop.over { border-color: var(--accent); background: var(--accent-soft); }
+.drop img { max-width: 100%; max-height: 180px; border-radius: var(--radius-control); }
+.drop strong { color: var(--fg); font-weight: 600; }
+.drop code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
+.uprow { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.uprow .msg { flex: 1; color: var(--muted); font-size: 12px; } .uprow .msg.err { color: var(--err); } .uprow .msg.ok { color: var(--ok); }
 .hidden { display: none !important; }
 .flash { animation: flash .9s ease-out; }
 @keyframes flash { 0% { box-shadow: inset 0 0 0 3px var(--accent); } 100% { box-shadow: none; } }
@@ -79,6 +87,15 @@ iframe { width: 100%; height: 100%; border: 0; display: block; }
     </span>
     <button class="btn" id="open">Open ↗</button>
     <button class="btn" id="full" title="Fullscreen">⤢</button>
+  </div>
+  <div class="upload hidden" id="upload">
+    <label class="drop" id="drop">
+      <input type="file" id="upFile" accept="image/jpeg,image/png,image/webp,image/gif" hidden>
+      <img id="upThumb" class="hidden" alt="">
+      <strong id="upTitle">Drop a photo here or click to choose</strong>
+      <span>Saves to <code id="upPath"></code> in the preview. JPG, PNG, WebP or GIF.</span>
+    </label>
+    <div class="uprow"><span class="msg" id="upMsg"></span><button class="btn primary" id="upSend" disabled>Upload</button></div>
   </div>
   <div class="stage" id="stage">
     <div class="frame-wrap" id="frameWrap"><iframe id="frame" title="Website preview" referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-forms allow-popups"></iframe></div>
