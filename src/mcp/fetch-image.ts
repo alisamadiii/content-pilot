@@ -62,6 +62,22 @@ const checkUrl = async (raw: string): Promise<URL> => {
 
 export type FetchedImage = { bytes: Uint8Array; mime: AttachmentMime; ext: string };
 
+/** Type from magic bytes (never a declared mime); throws a user-facing reason for anything else. */
+export const imageFromBytes = (bytes: Uint8Array): FetchedImage => {
+  if (bytes.byteLength > MCP_IMAGE_MAX_BYTES) throw new Error('The image is larger than 10 MB. Use a smaller image.');
+  const sniffed = sniffImage(bytes);
+  if ('reject' in sniffed) {
+    throw new Error(
+      sniffed.reject === 'svg'
+        ? 'SVG files are not supported. Use a JPG, PNG, WebP or GIF.'
+        : sniffed.reject === 'heic'
+          ? 'HEIC photos are not supported. Export the photo as JPG or PNG first.'
+          : 'That file is not a JPG, PNG, WebP or GIF image.'
+    );
+  }
+  return { bytes, mime: sniffed.mime, ext: EXT_BY_MIME[sniffed.mime] };
+};
+
 /**
  * Downloads an image for upload_image: https only, public addresses only
  * (re-checked on every redirect), capped at MCP_IMAGE_MAX_BYTES, and the type
@@ -103,17 +119,7 @@ export const fetchImage = async (raw: string): Promise<FetchedImage> => {
     bytes.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  const sniffed = sniffImage(bytes);
-  if ('reject' in sniffed) {
-    throw new Error(
-      sniffed.reject === 'svg'
-        ? 'SVG files are not supported. Use a JPG, PNG, WebP or GIF.'
-        : sniffed.reject === 'heic'
-          ? 'HEIC photos are not supported. Export the photo as JPG or PNG first.'
-          : 'That file is not a JPG, PNG, WebP or GIF image.'
-    );
-  }
-  return { bytes, mime: sniffed.mime, ext: EXT_BY_MIME[sniffed.mime] };
+  return imageFromBytes(bytes);
 };
 
 /** `path` with its extension matched to the real image type (`.jpeg` counts as `.jpg`). */

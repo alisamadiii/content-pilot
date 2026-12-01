@@ -81,7 +81,7 @@ export const registerPreviewTools = (server: McpServer, ctx: McpAuthContext) => 
     {
       title: 'Open live preview',
       description:
-        "Start (or join) the live preview session for one of the user's websites and show it in the chat. Returns a sessionId every other tool needs, plus the preview URL. The dev server takes 10-60 seconds to boot: the result may say `starting` or `installing` — poll get_preview_status until it is `ready` before editing. Only one preview per website runs at a time; calling this again joins it.",
+        "Start (or join) the live preview session for one of the user's websites and show it in the chat. Returns a sessionId every other tool needs, plus the preview URL. The dev server takes 10-60 seconds to boot: the result may say `starting` or `installing` — poll get_preview_status until it is `ready` before editing. Only one preview per website runs at a time; calling this again joins it. If the user has several websites, pass the projectId of the one THEY chose; never pick one for them.",
       inputSchema: {
         projectId: z
           .string()

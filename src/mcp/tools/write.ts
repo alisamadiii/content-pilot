@@ -12,10 +12,12 @@ import { MAX_RESTORE_PATHS, restoreFiles, type RestoreResult } from '@/preview/r
 import { repoDir } from '@/worker/git';
 import { replaceToolInput } from '@/preview/replace-mcp-server';
 import type { McpAuthContext } from '../auth-context';
-import { fetchImage, MCP_IMAGE_MAX_BYTES, pathForImage } from '../fetch-image';
+import { fetchImage, type FetchedImage, pathForImage } from '../fetch-image';
+import { mcpPublicUrl } from '../config';
+import { signUploadToken, UPLOAD_TOKEN_TTL_SECONDS } from '../upload-token';
 import { applyEdits, MAX_WRITE_CHARS, MAX_WRITE_TOTAL_CHARS, safeRepoPath } from '../files';
 import { withProjectLock } from '../project-lock';
-import { loadSessionForMcp, recordMcpCommit, sessionAuthor, touchActivity } from '../session-access';
+import { loadSessionForMcp, recordMcpCommit, sessionAuthor, type SessionRow, touchActivity } from '../session-access';
 import { runWriteCycle } from '../write-cycle';
 import { fail, listText, ok, sessionIdSchema, short } from './shared';
 
@@ -41,24 +43,24 @@ const routesFor = async (dir: string) => {
   }
 };
 
+type WriteInput = {
+  summary: string;
+  commitMessage: string;
+  apply: (dir: string) => Promise<void> | void;
+  extra?: () => Record<string, unknown>;
+  describe?: () => string | null;
+};
+
 /**
- * Shared write path: ready session → project lock → no chat edit in flight →
- * runWriteCycle (apply, verify, commit-or-discard) → transcript row + event.
+ * Shared write path for a ready session: project lock → no chat edit in
+ * flight → runWriteCycle (apply, verify, commit-or-discard) → transcript row
+ * + event. Also used by the upload-link route, which has no MCP context.
  */
-const runWrite = async (
-  ctx: McpAuthContext,
-  input: {
-    sessionId: string;
-    summary: string;
-    commitMessage: string;
-    apply: (dir: string) => Promise<void> | void;
-    extra?: () => Record<string, unknown>;
-    describe?: () => string | null;
-  }
+export const commitToSession = async (
+  session: SessionRow,
+  clientName: string,
+  input: WriteInput
 ): Promise<CallToolResult> => {
-  const access = await loadSessionForMcp(ctx, input.sessionId, { requireReady: true });
-  if (!access.ok) return fail(access.error);
-  const { session } = access;
   const dir = repoDir(session.projectId);
   const previewUrl = previewUrlFor(session.id);
   return withProjectLock(session.projectId ?? session.id, async () => {
@@ -69,7 +71,7 @@ const runWrite = async (
       author: sessionAuthor(session),
       port: session.port,
       routes: await routesFor(dir),
-      commitMessage: `${input.commitMessage} (via ${ctx.clientName})`,
+      commitMessage: `${input.commitMessage} (via ${clientName})`,
       apply: () => input.apply(dir),
     });
     await touchActivity(session.id);
@@ -88,11 +90,51 @@ const runWrite = async (
         ...extra,
       });
     }
-    await recordMcpCommit(session.id, outcome.sha, outcome.changedFiles, input.summary, ctx.clientName);
+    await recordMcpCommit(session.id, outcome.sha, outcome.changedFiles, input.summary, clientName);
     return ok(
       `${described ? `${described}\n` : ''}Committed ${short(outcome.sha)}: ${input.summary}. Changed: ${listText(outcome.changedFiles)}. The preview at ${previewUrl} has updated; nothing is live until publish.`,
       { ok: true, sha: outcome.sha, sessionId: session.id, previewUrl, changedFiles: outcome.changedFiles, summary: input.summary, ...extra }
     );
+  });
+};
+
+const runWrite = async (ctx: McpAuthContext, input: WriteInput & { sessionId: string }): Promise<CallToolResult> => {
+  const access = await loadSessionForMcp(ctx, input.sessionId, { requireReady: true });
+  if (!access.ok) return fail(access.error);
+  return commitToSession(access.session, ctx.clientName, input);
+};
+
+/** Writes one image into the session's clone (upload_image and the upload link share it). */
+export const saveImageToSession = (
+  session: SessionRow,
+  clientName: string,
+  input: { path: string; image: FetchedImage; summary: string }
+): Promise<CallToolResult> => {
+  const { image, path } = input;
+  const target = pathForImage(path, image.ext);
+  let replaced = false;
+  return commitToSession(session, clientName, {
+    summary: input.summary,
+    commitMessage: `Upload ${target}: ${input.summary}`,
+    apply: async (dir) => {
+      const checked = safeRepoPath(dir, target);
+      if (!checked.ok) throw new Error(checked.error);
+      const full = join(dir, checked.path);
+      replaced = existsSync(full);
+      await mkdir(dirname(full), { recursive: true });
+      await writeFile(full, image.bytes);
+    },
+    extra: () => ({ path: target, bytes: image.bytes.byteLength, mime: image.mime, replaced }),
+    describe: () =>
+      [
+        `${replaced ? 'Replaced' : 'Added'} ${target} (${image.mime}, ${Math.round(image.bytes.byteLength / 1024)} KB).`,
+        target !== path
+          ? `The image is a ${image.ext.toUpperCase()}, so it was saved as ${target} instead of ${path}: update every reference to the old path (search_files), and the old file is still there.`
+          : '',
+        image.bytes.byteLength > 1024 * 1024 ? 'It is over 1 MB; that is fine for the preview but a smaller export loads faster.' : '',
+      ]
+        .filter(Boolean)
+        .join(' '),
   });
 };
 
@@ -186,7 +228,7 @@ export const registerWriteTools = (server: McpServer, ctx: McpAuthContext) => {
     {
       title: 'Upload image',
       description:
-        "Save an image into the site (new file or replacing an existing one) in one verified commit. Use it whenever the user attaches a photo or gives an image link: pass the attached file as `image` (ChatGPT) or an https link as `url`. Keep the existing file's path to replace it in place (e.g. the current owner photo), so nothing else has to change; the extension is matched to the real image type and the result says if the path changed. JPG, PNG, WebP or GIF, up to 10 MB. If you cannot pass the attached file, ask the user for a public https link to the image.",
+        "Save an image into the site (new file or replacing an existing one) in one verified commit. Use it whenever the user attaches a photo or gives an image link: pass the attached file as `image` (ChatGPT) or an https link as `url`. Keep the existing file's path to replace it in place (e.g. the current owner photo), so nothing else has to change; the extension is matched to the real image type and the result says if the path changed. JPG, PNG, WebP or GIF, up to 10 MB. If you cannot pass the attached file (Claude), call it with neither: it returns an upload link to give the user.",
       inputSchema: {
         sessionId: sessionIdSchema,
         path: z.string().min(1).max(500).describe('Repo path to write, e.g. "src/assets/owners/josh.webp".'),
@@ -209,40 +251,26 @@ export const registerWriteTools = (server: McpServer, ctx: McpAuthContext) => {
     async ({ sessionId, path, image, url, summary }) => {
       const source = image?.download_url ?? url;
       if (!source) {
-        return fail('Pass the attached image as `image`, or a public https link as `url`. If you cannot attach the file, ask the user for a link to the image.');
+        // Claude can't pass chat attachments to tools: hand the user a link instead.
+        const access = await loadSessionForMcp(ctx, sessionId, { requireReady: true });
+        if (!access.ok) return fail(access.error);
+        const token = signUploadToken({ sid: sessionId, path, summary, client: ctx.clientName });
+        if (!token) return fail('Image upload links are not configured on this server. Ask the user for a public https link to the image.');
+        const link = `${mcpPublicUrl()}/mcp/upload/${token}`;
+        return ok(
+          `Give the user this link to upload the image (valid 30 minutes): ${link}\nIt saves to ${path} in this preview (the extension follows the real image type). When they say it's uploaded, call list_changes to confirm, then carry on.`,
+          { uploadUrl: link, path, expiresInSeconds: UPLOAD_TOKEN_TTL_SECONDS }
+        );
       }
-      let fetched;
+      let fetched: FetchedImage;
       try {
         fetched = await fetchImage(source);
       } catch (error) {
         return fail(error instanceof Error ? error.message : 'Could not download the image.');
       }
-      const target = pathForImage(path, fetched.ext);
-      let replaced = false;
-      return runWrite(ctx, {
-        sessionId,
-        summary,
-        commitMessage: `Upload ${target}: ${summary}`,
-        apply: async (dir) => {
-          const checked = safeRepoPath(dir, target);
-          if (!checked.ok) throw new Error(checked.error);
-          const full = join(dir, checked.path);
-          replaced = existsSync(full);
-          await mkdir(dirname(full), { recursive: true });
-          await writeFile(full, fetched.bytes);
-        },
-        extra: () => ({ path: target, bytes: fetched.bytes.byteLength, mime: fetched.mime, replaced }),
-        describe: () =>
-          [
-            `${replaced ? 'Replaced' : 'Added'} ${target} (${fetched.mime}, ${Math.round(fetched.bytes.byteLength / 1024)} KB).`,
-            target !== path
-              ? `The image is a ${fetched.ext.toUpperCase()}, so it was saved as ${target} instead of ${path}: update every reference to the old path (search_files), and the old file is still there.`
-              : '',
-            fetched.bytes.byteLength > 1024 * 1024 ? 'It is over 1 MB; that is fine for the preview but a smaller export loads faster.' : '',
-          ]
-            .filter(Boolean)
-            .join(' '),
-      });
+      const access = await loadSessionForMcp(ctx, sessionId, { requireReady: true });
+      if (!access.ok) return fail(access.error);
+      return saveImageToSession(access.session, ctx.clientName, { path, image: fetched, summary });
     }
   );
 

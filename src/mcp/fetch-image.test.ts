@@ -25,3 +25,11 @@ test('pathForImage matches the extension to the real type (2026-12-01)', () => {
   assert.equal(pathForImage('public/team/a', 'png'), 'public/team/a.png');
   assert.equal(pathForImage('public/v1.2/photo', 'png'), 'public/v1.2/photo.png');
 });
+
+test('imageFromBytes sniffs the real type and refuses non-images (2026-12-01)', async () => {
+  const { imageFromBytes } = await import('./fetch-image');
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+  assert.deepEqual({ ...imageFromBytes(png), bytes: undefined }, { bytes: undefined, mime: 'image/png', ext: 'png' });
+  assert.throws(() => imageFromBytes(new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"></svg>')), /SVG|not a JPG/);
+  assert.throws(() => imageFromBytes(new Uint8Array([1, 2, 3, 4])), /not a JPG/);
+});

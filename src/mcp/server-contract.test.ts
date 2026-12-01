@@ -173,3 +173,11 @@ test('upload_image takes ChatGPT chat attachments via openai/fileParams (2026-12
   await client.close();
   await server.close();
 });
+
+test('several websites: instructions and list_projects say ask, never auto-pick (2026-12-01)', async () => {
+  const { SERVER_INSTRUCTIONS } = await import('./server');
+  assert.match(SERVER_INSTRUCTIONS, /more than one website: show the list and ask which one, never pick yourself/);
+  const { PICK_ONE } = await import('./tools/projects');
+  assert.match(PICK_ONE, /ask which one to open/);
+  assert.match(PICK_ONE, /Do not pick one yourself/);
+});
