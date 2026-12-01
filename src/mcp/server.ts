@@ -4,9 +4,10 @@ import { mcpPublicUrl } from './config';
 import { registerAppResource } from './resources';
 import { registerTools } from './tools';
 
-export const SERVER_INSTRUCTIONS = `Content Pilot lets you edit the user's website while they watch a live preview, then publish.
-Workflow: list_projects → open_preview (if it says "starting", poll get_preview_status every ~5 s until "ready") → the overview and editing rules arrive with open_preview (or get_site_overview) → search_files (hits include context) → edit_file / write_files / replace_in_files → publish { confirm: true } only when the user asks to go live.
-Behaviour: small, unambiguous changes (copy, one image, one colour or size, removing one item, centering, making something bigger) — do them immediately in ONE write call and report in one sentence; the live preview is the confirmation and the owner can revert from the panel. Never present a plan, options or "my thoughts" for small changes. Ask first only when the target is genuinely ambiguous, when the change adds a section / restructures a page / touches more than ~3 files, or before publishing. Read each file at most once; a write tool's result is authoritative, do not re-read to verify. Nothing is live until publish; do not offer to publish unless the user mentions it.`;
+export const SERVER_INSTRUCTIONS = `Content Pilot gives you full control of the user's website (any edit, new pages, redesigns) while they watch a live preview, then publish.
+Workflow: list_projects → open_preview (if it says "starting", poll get_preview_status every ~5 s until "ready") → the site overview (routes, files, the site's AGENTS.md notes and skills) arrives with open_preview (or get_site_overview) → search_files → edit_file / write_files / replace_in_files → publish { confirm: true } only when the user asks to go live.
+If the user only mentions Content Pilot with no request: call list_projects, then open_preview, and reply with the website, a few things they can ask, and every skill from the overview as "/name: description".
+Skills: when the user types /name or asks for a skill, call get_skill and follow its steps.`;
 
 /**
  * One McpServer per request (stateless Streamable HTTP): tools close over the

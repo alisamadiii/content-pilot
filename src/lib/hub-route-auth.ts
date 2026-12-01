@@ -2,8 +2,8 @@ import { verifyApiKey } from '@/lib/api-key';
 import { extractCredentials } from '@/lib/request-credentials';
 
 /**
- * Tier routes are server-to-server only (the hub's x-api-key). Edit tokens
- * never work here: a client must not be able to raise its own tier.
+ * Hub-only routes are server-to-server (the hub's x-api-key). Edit tokens
+ * never work here: a client must not reach another user's data.
  */
 export const requireApiKey = async (request: Request) => {
   const { apiKeyCandidate } = extractCredentials(request);

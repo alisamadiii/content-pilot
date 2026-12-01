@@ -1,6 +1,5 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { existsSync } from 'fs';
 import { mkdir, readFile, writeFile } from 'fs/promises';
 import { dirname, join } from 'path';
 import { z } from 'zod';
@@ -11,11 +10,8 @@ import { describeReplace, REPLACE_TOOL_DESCRIPTION, replaceInFiles, type Replace
 import { MAX_RESTORE_PATHS, restoreFiles, type RestoreResult } from '@/preview/restore-files';
 import { repoDir } from '@/worker/git';
 import { replaceToolInput } from '@/preview/replace-mcp-server';
-import type { Tier } from '@/lib/settings-rules';
-import { tierAllowsNewPages } from '@/lib/settings-rules';
 import type { McpAuthContext } from '../auth-context';
 import { applyEdits, MAX_WRITE_CHARS, MAX_WRITE_TOTAL_CHARS, safeRepoPath } from '../files';
-import { isPageRoutePath, NEW_PAGE_REFUSAL } from '../page-paths';
 import { withProjectLock } from '../project-lock';
 import { loadSessionForMcp, recordMcpCommit, sessionAuthor, touchActivity } from '../session-access';
 import { runWriteCycle } from '../write-cycle';
@@ -53,14 +49,14 @@ const runWrite = async (
     sessionId: string;
     summary: string;
     commitMessage: string;
-    apply: (dir: string, tier: Tier) => Promise<void> | void;
+    apply: (dir: string) => Promise<void> | void;
     extra?: () => Record<string, unknown>;
     describe?: () => string | null;
   }
 ): Promise<CallToolResult> => {
   const access = await loadSessionForMcp(ctx, input.sessionId, { requireReady: true });
   if (!access.ok) return fail(access.error);
-  const { session, tier } = access;
+  const { session } = access;
   const dir = repoDir(session.projectId);
   const previewUrl = previewUrlFor(session.id);
   return withProjectLock(session.projectId ?? session.id, async () => {
@@ -72,7 +68,7 @@ const runWrite = async (
       port: session.port,
       routes: await routesFor(dir),
       commitMessage: `${input.commitMessage} (via ${ctx.clientName})`,
-      apply: () => input.apply(dir, tier),
+      apply: () => input.apply(dir),
     });
     await touchActivity(session.id);
     const extra = input.extra?.() ?? {};
@@ -168,17 +164,10 @@ export const registerWriteTools = (server: McpServer, ctx: McpAuthContext) => {
         sessionId,
         summary,
         commitMessage: `Write ${files.length === 1 ? files[0].path : `${files.length} files`}: ${summary}`,
-        apply: async (dir, tier) => {
+        apply: async (dir) => {
           const targets = files.map((f) => ({ ...f, checked: safeRepoPath(dir, f.path) }));
           const bad = targets.find((t) => !t.checked.ok);
           if (bad && !bad.checked.ok) throw new Error(bad.checked.error);
-          // Basic tier: overwriting an existing page is fine, a new one isn't.
-          if (!tierAllowsNewPages(tier)) {
-            const newPage = targets.find(
-              (t) => t.checked.ok && isPageRoutePath(t.checked.path) && !existsSync(join(dir, t.checked.path))
-            );
-            if (newPage) throw new Error(NEW_PAGE_REFUSAL);
-          }
           for (const target of targets) {
             if (!target.checked.ok) continue;
             const full = join(dir, target.checked.path);

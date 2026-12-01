@@ -260,7 +260,7 @@ export const runSessionGemini = async (params: {
    * the Claude runner ignores it.
    */
   systemPromptPath?: string;
-  /** The tier-scoped editing rules (worker/guardrails sessionPromptFor). */
+  /** The hub chat's editing rules (worker/guardrails SESSION_PROMPT). */
   sessionPrompt?: string;
 }): Promise<SessionClaudeRun> => {
   let resultText = '';

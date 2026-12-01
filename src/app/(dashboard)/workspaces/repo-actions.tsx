@@ -1,8 +1,7 @@
 'use client';
 
 import { useState, useTransition } from 'react';
-import type { Tier } from '@/lib/settings-rules';
-import { deleteRepoClone, setProvider, setTierAction } from './actions';
+import { deleteRepoClone, setProvider } from './actions';
 
 export const ProviderForm = ({
   projectId,
@@ -37,46 +36,6 @@ export const ProviderForm = ({
       >
         <option value="gemini">Gemini</option>
         <option value="claude">Claude</option>
-      </select>
-      {pending && <span className="muted" style={{ fontSize: 12 }}>...</span>}
-      {error && (
-        <span className="error-text" style={{ fontSize: 12 }}>
-          {error}
-        </span>
-      )}
-    </div>
-  );
-};
-
-// Free = no AI chat or MCP; Basic = today's limits; Pro = no limits.
-export const TierForm = ({ projectId, value }: { projectId: string; value: Tier }) => {
-  const [pending, startTransition] = useTransition();
-  const [current, setCurrent] = useState<Tier>(value);
-  const [error, setError] = useState<string | null>(null);
-  return (
-    <div className="row" style={{ gap: 8, alignItems: 'center' }}>
-      <select
-        value={current}
-        disabled={pending}
-        onChange={(e) => {
-          const next = e.target.value as Tier;
-          const prev = current;
-          setCurrent(next);
-          setError(null);
-          startTransition(async () => {
-            try {
-              await setTierAction(projectId, next);
-            } catch (err) {
-              setCurrent(prev);
-              setError(err instanceof Error ? err.message : 'Could not save.');
-            }
-          });
-        }}
-        style={{ width: 90 }}
-      >
-        <option value="free">Free</option>
-        <option value="basic">Basic</option>
-        <option value="pro">Pro</option>
       </select>
       {pending && <span className="muted" style={{ fontSize: 12 }}>...</span>}
       {error && (

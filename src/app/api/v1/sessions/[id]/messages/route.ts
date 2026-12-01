@@ -3,8 +3,6 @@ import { z } from 'zod';
 import { client, db } from '@/db';
 import { previewAttachment, previewMessage, previewSession } from '@/db/schema';
 import { loadSessionForEdit, sessionCorsHeaders } from '@/lib/session-auth';
-import { getTier } from '@/lib/settings';
-import { FREE_TIER_MESSAGE, tierAllowsAi } from '@/lib/settings-rules';
 import {
   ATTACHMENT_ID_PATTERN,
   MAX_ATTACHMENTS_PER_MESSAGE,
@@ -52,15 +50,6 @@ export const POST = async (
   const loaded = await loadSessionForEdit(request, id);
   if ('response' in loaded) return loaded.response;
   const { session, headers } = loaded;
-
-  // AI chat is a Basic/Pro feature. Free workspaces keep the live preview
-  // (sessions are also used for non-AI editing) but can't send messages.
-  if (!session.projectId || !tierAllowsAi(await getTier(session.projectId))) {
-    return Response.json(
-      { error: 'tier_free', message: FREE_TIER_MESSAGE },
-      { status: 402, headers }
-    );
-  }
 
   const parsed = messageSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {

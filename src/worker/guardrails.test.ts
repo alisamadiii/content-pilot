@@ -136,23 +136,22 @@ test('session prompt: missing field/capability — judge, do it when simple, def
   assert.match(SESSION_PROMPT, /needs their developer to set it up once/);
 });
 
-test('sessionPromptFor: Pro drops the page limits, keeps the secrets rule', async () => {
-  const { sessionPromptFor, SESSION_PROMPT } = await import('./guardrails');
-  assert.equal(sessionPromptFor('basic'), SESSION_PROMPT);
-  const pro = sessionPromptFor('pro');
-  assert.doesNotMatch(pro, /FORBIDDEN/);
-  assert.doesNotMatch(pro, /Creating or deleting pages or routes/);
-  assert.match(pro, /ALSO ALLOWED on this plan: creating new pages or routes/);
-  assert.match(pro, /never touch \.env files/);
-  assert.match(pro, /Never guess the target/);
+// The 'sessionPromptFor: Pro drops the page limits' test was removed with the
+// tiers (2026-12-01): the hub chat always runs the limited prompt.
+test('hub chat prompt is always limited and points to MCP for pages/redesigns (2026-12-01)', async () => {
+  const guardrails = (await import('./guardrails')) as Record<string, unknown>;
+  assert.equal(guardrails.sessionPromptFor, undefined);
+  const prompt = guardrails.SESSION_PROMPT as string;
+  assert.match(prompt, /Creating or deleting pages or routes/);
+  assert.match(prompt, /Claude or ChatGPT connected from the MCP Servers page/);
+  assert.doesNotMatch(prompt, /ALSO ALLOWED on this plan/);
+  assert.doesNotMatch(prompt, /Pro plan/);
 });
 
-test('session prompt carries the MCP-style working rules on both tiers (2026-11-30)', async () => {
-  const { sessionPromptFor } = await import('./guardrails');
-  for (const tier of ['basic', 'pro'] as const) {
-    const prompt = sessionPromptFor(tier);
-    assert.ok(prompt.includes('How to work: small, unambiguous changes'));
-    assert.ok(prompt.includes('never re-read a file to check your own edit'));
-    assert.ok(prompt.includes('If one candidate clearly matches'));
-  }
+// Was 'on both tiers' until the tiers were removed (2026-12-01).
+test('session prompt carries the MCP-style working rules (2026-11-30)', async () => {
+  const { SESSION_PROMPT: prompt } = await import('./guardrails');
+  assert.ok(prompt.includes('How to work: small, unambiguous changes'));
+  assert.ok(prompt.includes('never re-read a file to check your own edit'));
+  assert.ok(prompt.includes('If one candidate clearly matches'));
 });

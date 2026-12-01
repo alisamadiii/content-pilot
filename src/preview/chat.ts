@@ -1,8 +1,7 @@
 import { and, asc, desc, eq, inArray, lt } from 'drizzle-orm';
 import { db } from '@/db';
 import { previewMessage, previewSession } from '@/db/schema';
-import { findSessionForbiddenPaths, sessionPromptFor } from '../worker/guardrails';
-import { getTier } from '@/lib/settings';
+import { findSessionForbiddenPaths, SESSION_PROMPT } from '../worker/guardrails';
 import { aiUnavailableReason } from './ai-availability';
 import {
   commitTitle,
@@ -255,11 +254,7 @@ const processMessage = async (row: MessageRow) => {
   const runAgent =
     provider === 'gemini' ? runSessionGemini : runSessionClaude;
   const costIsCumulative = provider === 'claude';
-  // Scope by workspace tier: Pro may add pages/redesign, Basic may not. Free
-  // never gets here (the messages route refuses it); a mid-session downgrade
-  // still runs under the Basic rules.
-  const tier = sessionRow.projectId ? await getTier(sessionRow.projectId) : 'basic';
-  const sessionPrompt = sessionPromptFor(tier === 'pro' ? 'pro' : 'basic');
+  const sessionPrompt = SESSION_PROMPT;
 
   // Previews run without an AI key; chat can't. Fail instantly with a clear
   // reason instead of letting the agent retry a missing/bad key for minutes.

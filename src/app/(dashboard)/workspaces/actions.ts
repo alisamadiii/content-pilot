@@ -12,8 +12,8 @@ import {
   PREVIEW_SESSION_LIVE_STATUSES,
 } from '@/db/schema';
 import { auth } from '@/lib/auth';
-import { providerKey, setSetting, setTier } from '@/lib/settings';
-import { normalizeProvider, normalizeTier } from '@/lib/settings-rules';
+import { providerKey, setSetting } from '@/lib/settings';
+import { normalizeProvider } from '@/lib/settings-rules';
 import { config } from '@/worker/config';
 import { isProjectId } from '@/lib/project-id';
 
@@ -80,13 +80,5 @@ export const setProvider = async (projectId: string, value: string) => {
     throw new Error('Provider must be claude or gemini.');
   }
   await setSetting(providerKey(projectId), normalizeProvider(value));
-  revalidatePath('/workspaces');
-};
-
-/** Workspace tier (Free / Basic / Pro). Same store the hub's tier API writes. */
-export const setTierAction = async (projectId: string, value: string) => {
-  await requireSession();
-  if (!isProjectId(projectId)) throw new Error('Invalid project id');
-  await setTier(projectId, normalizeTier(value));
   revalidatePath('/workspaces');
 };

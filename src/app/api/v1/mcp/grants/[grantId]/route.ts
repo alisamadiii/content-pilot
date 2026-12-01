@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { getGrant, revokeGrant, setGrantAllowlist } from '@/mcp/oauth/store';
-import { requireApiKey } from '@/lib/tier-route-auth';
+import { requireApiKey } from '@/lib/hub-route-auth';
 
 export const runtime = 'nodejs';
 

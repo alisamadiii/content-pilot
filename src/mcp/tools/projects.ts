@@ -105,6 +105,10 @@ export const emptyProjectsResult = (refresh: ProjectRefresh, email: string | nul
   );
 };
 
+/** Appended to list_projects so a bare "@Content Pilot" can greet with real options. */
+export const CAN_ASK =
+  'The user can ask for anything on these websites: change text, images or colours, add sections or new pages, redesign a page, improve SEO, review or undo changes, and publish. Each site\'s own skills (/name) are listed in the overview once open_preview runs.';
+
 export const publicProject = (project: GrantProject) => ({
   id: project.id,
   name: project.name,
@@ -140,7 +144,7 @@ export const registerProjectTools = (server: McpServer, ctx: McpAuthContext) => 
           : '',
       ].filter(Boolean);
       return ok(
-        `${projects.length} website${projects.length === 1 ? '' : 's'}:\n${lines.join('\n')}${notes.length ? `\n${notes.join('\n')}` : ''}`,
+        `${projects.length} website${projects.length === 1 ? '' : 's'}:\n${lines.join('\n')}${notes.length ? `\n${notes.join('\n')}` : ''}\n\n${CAN_ASK}`,
         { projects: projects.map(publicProject), excluded, stale }
       );
     }

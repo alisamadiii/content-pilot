@@ -9,16 +9,13 @@ import { closeSession } from '@/lib/close-session';
 import { createOrJoinSession } from '@/lib/session-service';
 import { hasInFlightMessage } from '@/lib/session-inflight';
 import { previewConfig, previewUrlFor } from '@/preview/config';
-import { buildRepoContext } from '@/preview/repo-context';
 import { listSessionChanges } from '@/preview/restore-files';
 import { git, repoDir } from '@/worker/git';
 import { type McpAuthContext, projectFromGrant } from '../auth-context';
 import { loadSessionForMcp, touchActivity } from '../session-access';
 import { appOnlyMeta, uiToolMeta } from './meta';
 import { emptyProjectsResult, refreshProjects } from './projects';
-import { getTier } from '@/lib/settings';
-import { FREE_TIER_MESSAGE, tierAllowsAi } from '@/lib/settings-rules';
-import { editingRulesFor } from './read';
+import { buildMcpOverview } from './read';
 import { fail, ok, sessionIdSchema, short } from './shared';
 
 const LIVE = new Set<string>(PREVIEW_SESSION_LIVE_STATUSES);
@@ -108,8 +105,6 @@ export const registerPreviewTools = (server: McpServer, ctx: McpAuthContext) => 
           );
       }
       if (!project) return fail(`No website with projectId ${projectId} is available to this account. Call list_projects.`);
-      const tier = await getTier(project.id);
-      if (!tierAllowsAi(tier)) return fail(FREE_TIER_MESSAGE, { code: 'tier_free' });
 
       const result = await createOrJoinSession({
         projectId: project.id,
@@ -140,8 +135,9 @@ export const registerPreviewTools = (server: McpServer, ctx: McpAuthContext) => 
       let overview: Record<string, unknown> | undefined;
       if (!booting) {
         try {
-          const context = await buildRepoContext(repoDir(project.id));
-          overviewText = `${context.text}\n\n${editingRulesFor(tier)}`;
+          const built = await buildMcpOverview(repoDir(project.id));
+          const { context } = built;
+          overviewText = built.text;
           overview = {
             framework: context.framework,
             routes: [...context.routes.entries()].map(([path, file]) => ({ path, file })),
@@ -149,6 +145,7 @@ export const registerPreviewTools = (server: McpServer, ctx: McpAuthContext) => 
             cmsFiles: context.cmsFiles,
             imageDirs: context.imageDirs,
             publicDir: context.publicRel,
+            skills: built.skills,
           };
         } catch {
           // Fall back to get_site_overview.
@@ -161,7 +158,7 @@ export const registerPreviewTools = (server: McpServer, ctx: McpAuthContext) => 
           booting
             ? 'The dev server is booting; poll get_preview_status every ~5 seconds until status is "ready" before reading or editing files, then call get_site_overview once.'
             : overviewText
-              ? 'The preview is ready. Site overview and editing rules follow — no need to call get_site_overview.'
+              ? 'The preview is ready. Site overview follows — no need to call get_site_overview.'
               : 'The preview is ready. Call get_site_overview to learn the site structure before editing.',
           payload.changedFiles.length
             ? `This session already has ${payload.changedFiles.length} unpublished change(s).`

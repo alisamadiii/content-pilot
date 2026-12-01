@@ -3,8 +3,7 @@ import { db } from '@/db';
 import { appSetting } from '@/db/schema';
 import { repoColor } from '@/lib/repo-color';
 import { listWorkspaces } from '@/lib/repos';
-import { getTiers } from '@/lib/settings';
-import { DeleteCloneButton, ProviderForm, TierForm } from './repo-actions';
+import { DeleteCloneButton, ProviderForm } from './repo-actions';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,7 +13,6 @@ const ReposPage = async () => {
     db.select().from(appSetting).where(like(appSetting.key, 'ai_provider:%')),
   ]);
   // Default gemini; only an explicit `claude` value selects Claude.
-  const tiers = await getTiers(rows.map((row) => row.projectId));
   const providers = new Map(
     providerRows.map((r) => [
       r.key.slice('ai_provider:'.length),
@@ -39,7 +37,6 @@ const ReposPage = async () => {
               <th>owner</th>
               <th>repository</th>
               <th>branch</th>
-              <th>tier</th>
               <th>ai</th>
               <th></th>
             </tr>
@@ -71,9 +68,6 @@ const ReposPage = async () => {
                     </a>
                   </td>
                   <td className="muted">{row.branch}</td>
-                  <td>
-                    <TierForm projectId={row.projectId} value={tiers[row.projectId] ?? 'free'} />
-                  </td>
                   <td>
                     <ProviderForm
                       projectId={row.projectId}

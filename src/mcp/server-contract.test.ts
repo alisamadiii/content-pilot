@@ -39,7 +39,7 @@ const UI_TOOLS = ['open_preview', 'publish'];
 /** Tools only the panel may call (hidden from the model). */
 const APP_ONLY_TOOLS = ['app_preview_status'];
 const EXPECTED_TOOLS = [
-  'app_preview_status', 'close_preview', 'edit_file', 'get_preview_status', 'get_site_overview', 'list_changes',
+  'app_preview_status', 'close_preview', 'edit_file', 'get_preview_status', 'get_site_overview', 'get_skill', 'list_changes',
   'list_files', 'list_projects', 'open_preview', 'publish', 'read_file', 'replace_in_files', 'revert_files',
   'search_files', 'write_files',
 ];
@@ -112,7 +112,7 @@ test('write tools are reversible (not destructive); publish and close are the de
     assert.equal(byName.get(name)!.annotations!.destructiveHint, false, name);
     assert.equal(byName.get(name)!.annotations!.readOnlyHint, false, name);
   }
-  for (const name of ['list_projects', 'get_preview_status', 'app_preview_status', 'get_site_overview', 'list_files', 'read_file', 'search_files', 'list_changes']) {
+  for (const name of ['list_projects', 'get_preview_status', 'app_preview_status', 'get_site_overview', 'get_skill', 'list_files', 'read_file', 'search_files', 'list_changes']) {
     assert.equal(byName.get(name)!.annotations!.readOnlyHint, true, name);
   }
   assert.equal(byName.get('publish')!.annotations!.destructiveHint, true);
@@ -132,4 +132,31 @@ test('the app resource is registered and listed with the MCP App mime type', asy
   assert.equal(resource!.mimeType, 'text/html;profile=mcp-app');
   await client.close();
   await server.close();
+});
+
+test('instructions: full control, bare-mention onboarding and skills via get_skill (2026-12-01)', async () => {
+  const { SERVER_INSTRUCTIONS } = await import('./server');
+  assert.match(SERVER_INSTRUCTIONS, /full control/);
+  assert.match(SERVER_INSTRUCTIONS, /only mentions Content Pilot with no request/);
+  assert.match(SERVER_INSTRUCTIONS, /get_skill/);
+  assert.doesNotMatch(SERVER_INSTRUCTIONS, /editing rules/);
+});
+
+test('MCP overview: skills section lists /name: description, nothing when there are none (2026-12-01)', async () => {
+  const { skillsSection } = await import('./tools/read');
+  assert.equal(skillsSection([]), '');
+  const text = skillsSection([
+    { name: 'manage-faq', description: 'Add, edit or remove FAQ items' },
+    { name: 'manage-gallery', description: '' },
+  ]);
+  assert.match(text, /^# Skills for this site/);
+  assert.match(text, /- \/manage-faq: Add, edit or remove FAQ items/);
+  assert.match(text, /- \/manage-gallery$/m);
+  assert.match(text, /get_skill/);
+});
+
+test('MCP tools carry no editing rules or tier gates any more (2026-12-01)', async () => {
+  const read = (await import('./tools/read')) as Record<string, unknown>;
+  assert.equal(read.editingRulesFor, undefined);
+  assert.equal(read.EDITING_RULES, undefined);
 });

@@ -2,9 +2,9 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { existsSync } from 'fs';
 import { join } from 'path';
 import { z } from 'zod';
-import { buildRepoContext } from '@/preview/repo-context';
+import { buildRepoContext, type RepoContext } from '@/preview/repo-context';
 import { listSessionChanges } from '@/preview/restore-files';
-import type { Tier } from '@/lib/settings-rules';
+import { listSkills, loadSkill, type SkillInfo } from '@/preview/skills';
 import { repoDir } from '@/worker/git';
 import type { McpAuthContext } from '../auth-context';
 import { listFiles, MAX_LIST_FILES, MAX_SEARCH_HITS, readFileCapped, searchFiles } from '../files';
@@ -13,34 +13,28 @@ import { sessionCommits } from './preview';
 import { fail, ok, sessionIdSchema } from './shared';
 
 /**
- * The scope pilot's own agents work under (worker/guardrails SESSION_PROMPT),
- * restated for a host model that edits through tools instead of a system
- * prompt. Returned by get_site_overview so every connector session starts
- * from the same rules.
+ * The site's skills (`.claude/skills/<name>/SKILL.md`) as an overview section,
+ * so a host model can offer them as /name and load one with get_skill.
  */
-const BASIC_RULE =
-  "- FORBIDDEN: redesigning an entire page, and creating or deleting pages/routes. Explain warmly that those are for the owner's developer (or the Pro plan in the Client Hub).";
-const PRO_RULE =
-  "- ALSO ALLOWED on this website's Pro plan: creating new pages/routes (follow the site's existing page, layout and CMS patterns) and redesigning a page when the owner asks.";
+export const skillsSection = (skills: SkillInfo[]) =>
+  skills.length
+    ? [
+        "# Skills for this site (from .claude/skills/)",
+        'The owner can run these by typing /name or asking for them. Call get_skill with the name first, then follow its steps.',
+        ...skills.map((skill) => `- /${skill.name}${skill.description ? `: ${skill.description}` : ''}`),
+      ].join('\n')
+    : '';
 
-const RULES_TEMPLATE = `Editing rules for this site (the owner watches a live preview; nothing goes live until publish):
-- ALLOWED: any content, copy, image or SEO change; styling tweaks; editing existing components; adding new sections/components to an existing page; layout adjustments within a page; CMS data in _site.json, _pages.json and _collections/*.json.
-{{SCOPE}}
-- Never touch .env files, package.json, lockfiles, CI workflows or anything in .github/ — the tools refuse them. You cannot install dependencies or run commands; config changes do not take effect in the running preview.
-- CMS contract: if the requested content lives in _site.json / _pages.json / _collections/*.json, edit the JSON value there (keep structure and keys intact) rather than hardcoding text in components. JSON must stay strictly valid — every write is verified against the dev server and discarded if it breaks a page; the error text comes back to you to fix.
-- Site-wide styling (brand colours, fonts, spacing) is defined once as CSS variables/theme tokens in the global stylesheet. Change the token first, then use replace_in_files for any hardcoded literals — never read and edit files one by one for a literal swap.
-- Remote images: put the URL directly in the CMS JSON field or a plain <img>; never route remote URLs through Astro <Image>/astro:assets, never edit astro.config for image domains.
-- Never read or open image files; reference them by path. You cannot see images, so do not guess crops/object-position for photos.
-- Payments, logins, forms that submit: you cannot wire these up — only add a button/link to a URL the owner gives you.
-- A singular request ("the button") means exactly one element: if several could genuinely match, make no edit and ask which one, listing candidates by their current text. If one candidate clearly matches (the only "Error 404" label, the only hero headline), edit it.
-- Small, unambiguous changes (copy, one image, one colour or size, removing one item, centering a block, making one element bigger) — just do them, in ONE write call, then say what changed in one sentence. The live preview is the confirmation step and the owner can revert from the panel: do not present a plan, options, or "my thoughts" first. Ask first only when (a) more than one element could be the target, (b) the change adds a new section, restructures a page's layout, or touches more than ~3 files, or (c) before publishing.
-- Every write tool commits immediately (one commit per call); batch related edits into one write_files/edit_file call. Read a file at most once; after an edit the tool result is authoritative — do not re-read to verify. The preview updates automatically; never ask whether to publish unless the owner brings up going live.`;
-
-/** The connector's editing rules for a workspace tier (Basic or Pro). */
-export const editingRulesFor = (tier: Tier) =>
-  RULES_TEMPLATE.replace('{{SCOPE}}', tier === 'pro' ? PRO_RULE : BASIC_RULE);
-
-export const EDITING_RULES = editingRulesFor('basic');
+/**
+ * What a connector session learns about the site: the repo map, the site's
+ * AGENTS.md notes and its skills. No editing rules on top: MCP has full
+ * control, the site's own AGENTS.md is the only guidance.
+ */
+export const buildMcpOverview = async (dir: string): Promise<{ context: RepoContext; skills: SkillInfo[]; text: string }> => {
+  const [context, skills] = await Promise.all([buildRepoContext(dir), listSkills(dir)]);
+  const text = [context.text, skillsSection(skills)].filter(Boolean).join('\n\n');
+  return { context, skills, text };
+};
 
 const openSessionDir = async (ctx: McpAuthContext, sessionId: string) => {
   const access = await loadSessionForMcp(ctx, sessionId);
@@ -49,7 +43,7 @@ const openSessionDir = async (ctx: McpAuthContext, sessionId: string) => {
   if (!existsSync(join(dir, '.git'))) {
     return { ok: false as const, error: 'The site files are not on the preview server yet. Poll get_preview_status until the session is ready.' };
   }
-  return { ok: true as const, dir, session: access.session, project: access.project, tier: access.tier };
+  return { ok: true as const, dir, session: access.session, project: access.project };
 };
 
 export const registerReadTools = (server: McpServer, ctx: McpAuthContext) => {
@@ -58,26 +52,62 @@ export const registerReadTools = (server: McpServer, ctx: McpAuthContext) => {
     {
       title: 'Site overview',
       description:
-        'Framework, page routes → source files, components, CMS data files, image folders and developer notes for the site, plus the editing rules you must follow. Call once per session before editing.',
+        'Framework, page routes → source files, components, CMS data files, image folders, the site\'s AGENTS.md developer notes and its skills. Call once per session before editing.',
       inputSchema: { sessionId: sessionIdSchema },
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },
     async ({ sessionId }) => {
       const opened = await openSessionDir(ctx, sessionId);
       if (!opened.ok) return fail(opened.error);
-      const context = await buildRepoContext(opened.dir);
+      const { context, skills, text } = await buildMcpOverview(opened.dir);
       await touchActivity(sessionId);
       const routes = [...context.routes.entries()].map(([path, file]) => ({ path, file }));
-      const rules = editingRulesFor(opened.tier);
-      return ok(`${context.text}\n\n${rules}`, {
+      return ok(text, {
         framework: context.framework,
         routes,
         components: context.components,
         cmsFiles: context.cmsFiles,
         imageDirs: context.imageDirs,
         publicDir: context.publicRel,
-        editingRules: rules,
+        skills,
       });
+    }
+  );
+
+  server.registerTool(
+    'get_skill',
+    {
+      title: 'Load a skill',
+      description:
+        "Load one of the site's skills (listed in the site overview) and return its step-by-step instructions. Call it when the user types /name or asks for a skill, then follow the steps.",
+      inputSchema: {
+        sessionId: sessionIdSchema,
+        name: z.string().min(1).max(80).describe('Skill name, with or without the leading slash (e.g. "manage-faq").'),
+      },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+    },
+    async ({ sessionId, name }) => {
+      const opened = await openSessionDir(ctx, sessionId);
+      if (!opened.ok) return fail(opened.error);
+      const skillName = name.trim().replace(/^\//, '').toLowerCase();
+      const skill = await loadSkill(opened.dir, skillName);
+      await touchActivity(sessionId);
+      if (!skill) {
+        const available = (await listSkills(opened.dir)).map((s) => `/${s.name}`);
+        return fail(
+          `No skill named "${skillName}". ${available.length ? `Available: ${available.join(', ')}.` : 'This site has no skills.'}`
+        );
+      }
+      return ok(
+        [
+          `# Skill /${skill.name} (${skill.dir}/SKILL.md)`,
+          skill.uploads ? `Images for this skill go in \`${skill.uploads}/\`.` : '',
+          skill.body,
+        ]
+          .filter(Boolean)
+          .join('\n\n'),
+        { name: skill.name, dir: skill.dir, uploads: skill.uploads ?? null }
+      );
     }
   );
 

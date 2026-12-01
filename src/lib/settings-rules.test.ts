@@ -56,18 +56,11 @@ test('clampMaxSessions clamps both the override and the fallback into 1..ceiling
   assert.equal(clampMaxSessions(null, 50), 20);
 });
 
-test('tiers: key, normalize (unset/unknown = free) and gates', async () => {
-  const { tierKey, normalizeTier, tierAllowsAi, tierAllowsNewPages } = await import(
-    './settings-rules'
-  );
-  assert.equal(tierKey('11111111-1111-4111-8111-111111111111'), 'tier:11111111-1111-4111-8111-111111111111');
-  assert.equal(normalizeTier(null), 'free');
-  assert.equal(normalizeTier(''), 'free');
-  assert.equal(normalizeTier('enterprise'), 'free');
-  assert.equal(normalizeTier(' Basic '), 'basic');
-  assert.equal(normalizeTier('PRO'), 'pro');
-  assert.equal(tierAllowsAi('free'), false);
-  assert.equal(tierAllowsAi('basic'), true);
-  assert.equal(tierAllowsNewPages('basic'), false);
-  assert.equal(tierAllowsNewPages('pro'), true);
+// Workspace tiers removed 2026-12-01 (the old 'tiers: key, normalize…' test
+// went with them): AI access is gated by the hub's plan, not a pilot tier.
+test('workspace tiers are gone from settings-rules (2026-12-01)', async () => {
+  const rules = (await import('./settings-rules')) as Record<string, unknown>;
+  for (const name of ['TIERS', 'tierKey', 'normalizeTier', 'tierAllowsAi', 'tierAllowsNewPages', 'FREE_TIER_MESSAGE']) {
+    assert.equal(rules[name], undefined, name);
+  }
 });
