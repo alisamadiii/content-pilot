@@ -380,7 +380,7 @@ const main = async () => {
   step('publish (via hub)');
   const expectedCode = process.env.E2E_EXPECT_PUBLISH_CODE;
   if (expectedCode) {
-    // Real hub with a project that cannot publish yet (e.g. no Netlify): the
+    // Real hub with a project that cannot publish yet (e.g. publishing disabled): the
     // hub must refuse BEFORE squashing and pilot must relay the code.
     r = await call('publish', { sessionId, confirm: true }, true);
     assert.equal(sc(r).code, expectedCode, text(r));

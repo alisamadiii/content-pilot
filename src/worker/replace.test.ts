@@ -159,3 +159,32 @@ test('the replace lock is exclusive and released', async () => {
   assert.ok(again);
   await again!();
 });
+
+test('hosted project (origin): replace builds on origin/main and pushes the commit', async () => {
+  const Q = '33333333-3333-4333-8333-333333333333';
+  const bare = join(ws, 'origin.git');
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', bare]);
+  const hosted = join(ws, Q);
+  execFileSync('git', ['init', '-q', '-b', 'main', hosted]);
+  write(hosted, { 'index.html': 'v1' });
+  sh(hosted, ['add', '-A']);
+  sh(hosted, ['commit', '-qm', 'Import site']);
+  sh(hosted, ['remote', 'add', 'origin', bare]);
+  sh(hosted, ['push', '-q', 'origin', 'main']);
+  // A publish landed on origin that the local main has not fetched yet.
+  const other = join(ws, 'other-clone');
+  execFileSync('git', ['clone', '-q', bare, other]);
+  write(other, { 'index.html': 'v2 published' });
+  sh(other, ['commit', '-qam', 'Publish site edits']);
+  sh(other, ['push', '-q', 'origin', 'main']);
+
+  const staging = stage({ 'index.html': 'v3 replaced' });
+  const { sha } = await r.replaceWorkspace({ projectId: Q, staging, name: 'new-site', author: null });
+  const remote = execFileSync('git', ['rev-parse', 'main'], { cwd: bare, encoding: 'utf8' }).trim();
+  assert.equal(remote, sha, 'replace commit must be pushed to origin');
+  assert.deepEqual(
+    execFileSync('git', ['log', '--format=%s', 'main'], { cwd: bare, encoding: 'utf8' }).trim().split('\n'),
+    ['Replace source with new-site', 'Publish site edits', 'Import site']
+  );
+  assert.equal(readFileSync(join(hosted, 'index.html'), 'utf8'), 'v3 replaced');
+});

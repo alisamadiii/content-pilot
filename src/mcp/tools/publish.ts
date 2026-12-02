@@ -9,19 +9,13 @@ import { loadSessionForMcp } from '../session-access';
 import { uiToolMeta } from './meta';
 import { fail, ok, sessionIdSchema, short } from './shared';
 
-const NETLIFY_TEXT: Record<string, string> = {
-  deploying: 'Netlify is building and deploying the site now (a few minutes).',
-  needs_netlify: 'The edits are saved, but the site has no Netlify host yet — the owner must connect Netlify in the Client Hub to put it online.',
-  failed: 'The edits are saved, but the Netlify deploy failed; the owner can redeploy from the Client Hub.',
-};
-
 export const registerPublishTools = (server: McpServer, ctx: McpAuthContext) => {
   server.registerTool(
     'publish',
     {
       title: 'Publish to live site',
       description:
-        "Publish every change in the preview session to the live website (GitHub projects: one commit pushed to the default branch, the site's host deploys it; uploaded projects: Netlify deploy). This is the only step that affects the real site — ALWAYS confirm with the user first and pass confirm: true. The preview session ends afterwards.",
+        "Publish every change in the preview session to the live website (one commit pushed to the project's GitHub repo; the site's host deploys it from there). This is the only step that affects the real site — ALWAYS confirm with the user first and pass confirm: true. The preview session ends afterwards.",
       inputSchema: {
         sessionId: sessionIdSchema,
         confirm: z.literal(true).describe('The user explicitly asked to publish.'),
@@ -52,9 +46,8 @@ export const registerPublishTools = (server: McpServer, ctx: McpAuthContext) => 
               : result.message;
           return fail(text, { code: result.code, sessionId: session.id });
         }
-        const netlifyNote = result.netlify ? NETLIFY_TEXT[result.netlify] ?? '' : '';
         const text = result.merged
-          ? `Published commit ${short(result.sha)} to ${project.name}. ${netlifyNote || (project.source === 'github' ? "The site's host is deploying it now." : '')} The preview session has ended.`.trim()
+          ? `Published commit ${short(result.sha)} to ${project.name}. Saved to GitHub; the site's host is deploying it now. The preview session has ended.`
           : `Nothing new to publish for ${project.name}; the live site already matches. The preview session has ended.`;
         return ok(text, {
           ok: true,
@@ -62,7 +55,6 @@ export const registerPublishTools = (server: McpServer, ctx: McpAuthContext) => 
           status: 'published',
           merged: result.merged,
           sha: result.sha,
-          netlify: result.netlify,
           previewUrl: previewUrlFor(session.id),
           websiteUrl: project.websiteUrl ?? null,
           changedFiles: [],

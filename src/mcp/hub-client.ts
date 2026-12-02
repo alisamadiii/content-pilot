@@ -11,7 +11,7 @@ import { hubApiUrl, hubUrl, mcpConfig } from './config';
  *
  * Contract (hub side, Portfolio repo — apps/api):
  *   POST {HUB_API_URL}/api/pilot/mcp/projects → { projects: GrantProject[] }
- *   POST {HUB_API_URL}/api/pilot/mcp/publish  { projectId, sessionId } → { merged, sha, netlify } | { error, code }
+ *   POST {HUB_API_URL}/api/pilot/mcp/publish  { projectId, sessionId } → { merged, sha } | { error, code }
  * HUB_URL (the web origin) only hosts the consent bounce; HUB_API_URL defaults to it.
  */
 export class HubError extends Error {
@@ -109,7 +109,6 @@ export const fetchHubProjects = async (
 const publishResponse = z.object({
   merged: z.boolean(),
   sha: z.string().nullable(),
-  netlify: z.string().nullable().optional(),
 });
 const publishError = z.object({
   error: z.string(),
@@ -117,13 +116,13 @@ const publishError = z.object({
 });
 
 export type HubPublishResult =
-  | { ok: true; merged: boolean; sha: string | null; netlify: string | null }
+  | { ok: true; merged: boolean; sha: string | null }
   | { ok: false; code: string; message: string };
 
 /**
  * Runs the hub's publish for `sub` (same code path as the hub's Publish
- * button: Netlify precondition, squash via pilot's API, close, deploy or
- * GitHub branch cleanup).
+ * button: squash via pilot's API, push, close, GitHub branch cleanup; the
+ * site's host deploys from GitHub).
  */
 export const hubPublish = async (
   sub: string,
@@ -134,7 +133,7 @@ export const hubPublish = async (
   if (status === 200) {
     const parsed = publishResponse.safeParse(json);
     if (!parsed.success) throw new HubError('The Client Hub returned an unexpected publish result.');
-    return { ok: true, ...parsed.data, netlify: parsed.data.netlify ?? null };
+    return { ok: true, ...parsed.data };
   }
   const parsed = publishError.safeParse(json);
   return {

@@ -72,15 +72,15 @@ test('fetchHubProjects rejects bad shapes and non-200s with a HubError', async (
 test('hubPublish maps success and the hub error codes pilot relays to the model', async () => {
   const ok = await hubPublish('u', { projectId: P1, sessionId: 'abc' }, fakeFetch((_u, init) => {
     assert.deepEqual(JSON.parse(String(init.body)), { projectId: P1, sessionId: 'abc' });
-    return { status: 200, body: { merged: true, sha: 'deadbeef', netlify: 'deploying' } };
+    return { status: 200, body: { merged: true, sha: 'deadbeef' } };
   }).fetchImpl);
-  assert.deepEqual(ok, { ok: true, merged: true, sha: 'deadbeef', netlify: 'deploying' });
+  assert.deepEqual(ok, { ok: true, merged: true, sha: 'deadbeef' });
 
   const refused = await hubPublish('u', { projectId: P1, sessionId: 'abc' }, fakeFetch(() => ({
     status: 409,
-    body: { error: 'Connect Netlify to host your website.', code: 'needs_netlify' },
+    body: { error: 'Publishing is not available for this website.', code: 'forbidden' },
   })).fetchImpl);
-  assert.deepEqual(refused, { ok: false, code: 'needs_netlify', message: 'Connect Netlify to host your website.' });
+  assert.deepEqual(refused, { ok: false, code: 'forbidden', message: 'Publishing is not available for this website.' });
 
   const unknown = await hubPublish('u', { projectId: P1, sessionId: 'abc' }, fakeFetch(() => ({ status: 502, body: null })).fetchImpl);
   assert.equal(unknown.ok, false);

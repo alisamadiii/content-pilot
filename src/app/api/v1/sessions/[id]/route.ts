@@ -9,7 +9,6 @@ import {
   sessionCorsHeaders,
 } from '@/lib/session-auth';
 import { hasInFlightMessage } from '@/lib/session-inflight';
-import { isBackupRepoName } from '@/worker/backup';
 import { previewConfig, previewUrlFor } from '@/preview/config';
 
 const actionSchema = z.discriminatedUnion('action', [
@@ -25,14 +24,9 @@ const actionSchema = z.discriminatedUnion('action', [
   // Pause: abort the in-flight AI run, keep the session live.
   z.object({ action: z.literal('cancel') }),
   // Publish: squash the session branch into the default branch as one commit
-  // authored by the project owner and push (GitHub projects). The site's own
-  // host (Netlify etc.) deploys from there. The hub closes the session after.
-  // Upload projects: `backupRepo` is the org repo the hub linked; main is
-  // pushed there after a changed squash.
-  z.object({
-    action: z.literal('publish'),
-    backupRepo: z.string().refine(isBackupRepoName).optional(),
-  }),
+  // authored by the project owner and push. The site's host deploys from
+  // GitHub. The hub closes the session after.
+  z.object({ action: z.literal('publish') }),
 ]);
 
 const loadAuthorized = async (request: Request, id: string) => {
@@ -153,9 +147,7 @@ export const POST = async (
         { status: 409, headers }
       );
     }
-    const published = await publishSession(result.row, {
-      backupRepo: parsed.data.backupRepo,
-    });
+    const published = await publishSession(result.row);
     if (!published.ok) {
       return Response.json({ error: published.error }, { status: published.status, headers });
     }

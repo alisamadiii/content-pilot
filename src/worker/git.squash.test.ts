@@ -114,7 +114,7 @@ test('squashIntoDefault reports a conflict and restores the session branch', asy
 // in this file) outranks `-c user.*` in git — the --author flag must win so
 // the owner attribution survives. The committer is ALWAYS the bot identity so
 // GitHub shows "owner authored and bot committed" (transparent about the AI;
-// Netlify-style contributor licensing only counts authors).
+// Vercel-style contributor checks only count authors).
 test('commitAndPush: owner author survives GIT_AUTHOR_* env, bot stays committer', async () => {
   writeFileSync(join(work, 'env-override.txt'), 'x\n');
   const sha = await g.commitAndPush({

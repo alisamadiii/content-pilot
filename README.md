@@ -42,7 +42,7 @@ ghcr.io/<owner>/content-pilot:latest
 ```
 
 1. Create a Postgres resource and a new service from the image above.
-2. Set env vars: `DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL` (public URL), `GITHUB_APP_ID` + `GITHUB_APP_PRIVATE_KEY` (base64 PEM), `EDIT_TOKEN_SECRET` (shared with the hub), `GITHUB_BACKUP_ORG` + `GITHUB_BACKUP_TOKEN` (uploaded-project backups, see `.env.example`), `ENV_ENCRYPTION_KEY` (encrypts project preview env values), and the provider keys.
+2. Set env vars: `DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL` (public URL), `GITHUB_APP_ID` + `GITHUB_APP_PRIVATE_KEY` (base64 PEM), `EDIT_TOKEN_SECRET` (shared with the hub), `ENV_ENCRYPTION_KEY` (encrypts project preview env values), and the provider keys.
 3. Attach two persistent volumes:
    - `/data/workspace` — repo clones, plus the Gemini CLI home (`.gemini-home`), per-session Gemini system prompts (`.cp-prompts`) and staged uploads (`.uploads`)
    - `/home/nextjs/.claude` — provider auth
@@ -86,7 +86,7 @@ All three use the edit-token HMAC scheme (`base64url(payload).base64url(hmacSHA2
 | --- | --- | --- |
 | `GET /mcp/authorize?return_to=&state=&client_name=` | browser | Requires login + consent. `return_to` must be `${CONTENT_PILOT_URL}/mcp/oauth/callback`. Approve → `302 {return_to}?state=<state>&grant=<token>` with payload `{ scope:"mcp-grant", sub, email?, name?, nonce:<state>, exp: now+300 }`. Deny → `…?state=<state>&error=access_denied`. |
 | `POST {HUB_API_URL}/api/pilot/mcp/projects` | pilot → hub api, `Authorization: Bearer <{scope:"mcp-hub", sub, exp}>` | `{ projects: [{ id, name, owner, repo, source:"github"\|"upload", branch?, commitAuthorName?, commitAuthorEmail?, websiteUrl?, canPublish }], excluded: [{ id, name, reason:"role"\|"plan", plan }] }` — `projects` = what `sub` may edit (content-editor+ and a plan with `ai-chat`); `excluded` = visible websites left out and why, which the AI relays instead of "no websites". |
-| `POST {HUB_API_URL}/api/pilot/mcp/publish` `{ projectId, sessionId }` | pilot → hub api, same bearer | Runs the hub's publish as `sub` (Netlify precondition, pilot publish API, close, deploy / branch cleanup) → `{ merged, sha, netlify }` or `{ error, code: "needs_netlify"\|"merge_conflict"\|"busy"\|"forbidden" }`. |
+| `POST {HUB_API_URL}/api/pilot/mcp/publish` `{ projectId, sessionId }` | pilot → hub api, same bearer | Runs the hub's publish as `sub` (same path as the hub Publish button: pilot publish API, close, branch cleanup; the host deploys from GitHub) → `{ merged, sha }` or `{ error, code: "merge_conflict"\|"busy"\|"forbidden" }`. |
 
 Env: `HUB_URL` (hub web origin, `https://app.alisamadii.com`), `HUB_API_URL` (hub API origin, `https://api.alisamadii.com`; defaults to `HUB_URL`), `MCP_PUBLIC_URL` (defaults to `BETTER_AUTH_URL`), optional `PREVIEW_FRAME_ANCESTORS`, `MCP_EXTRA_REDIRECT_URIS`. Previews send `Content-Security-Policy: frame-ancestors` allowing the hub, Claude (`<sha256(mcpUrl)[0:32]>.claudemcpcontent.com`, logged at supervisor start) and ChatGPT sandboxes.
 

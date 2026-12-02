@@ -1,7 +1,6 @@
 import { existsSync } from 'fs';
 import { join } from 'path';
 import type { previewSession } from '@/db/schema';
-import { queueBackup } from '@/worker/backup';
 import { repoDir, squashIntoDefault, syncRepo } from '@/worker/git';
 
 type SessionRow = typeof previewSession.$inferSelect;
@@ -14,16 +13,14 @@ export const MERGE_CONFLICT = 'merge_conflict';
 
 /**
  * Squashes the session branch into the default branch as ONE commit authored
- * by the project owner and pushes (GitHub projects); the site's own host
- * deploys from there. Upload projects: the squash on local main is the
- * publish, mirrored to `backupRepo` when given. The caller must have checked
+ * by the project owner and pushes it; the site's host (Vercel for projects in
+ * the agency org, the client's own host otherwise) deploys from GitHub. A
+ * leftover origin-less upload clone squashes locally only (the hub attaches
+ * an origin before publishing, see ensureHosted). The caller must have checked
  * that no chat message is in flight. Runs in the API process (not the
  * supervisor), against the same clone the dev server serves.
  */
-export const publishSession = async (
-  row: SessionRow,
-  options: { backupRepo?: string } = {}
-): Promise<PublishResult> => {
+export const publishSession = async (row: SessionRow): Promise<PublishResult> => {
   try {
     let dir: string;
     if (row.source === 'upload') {
@@ -59,10 +56,6 @@ export const publishSession = async (
     });
     if (squash.conflict) {
       return { ok: false, status: 409, error: MERGE_CONFLICT };
-    }
-    if (row.source === 'upload' && squash.changed && options.backupRepo) {
-      // Mirror the new main to the hub-linked backup repo (fire-and-forget).
-      void queueBackup(row.projectId ?? '', options.backupRepo);
     }
     return { ok: true, sha: squash.sha, changed: squash.changed };
   } catch (error) {

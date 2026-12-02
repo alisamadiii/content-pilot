@@ -2,16 +2,17 @@ import { closeSync, existsSync, openSync } from 'fs';
 import { cp, mkdir, rename, rm } from 'fs/promises';
 import { join } from 'path';
 import { config } from './config';
-import { git, repoDir } from './git';
+import { authFor, git, hasOrigin, repoDir } from './git';
 
 /**
  * Replace an uploaded project's whole source with a freshly extracted tree
  * (hub "Import" on an existing project). The new tree becomes one commit on
- * `main` on top of the old history, so nothing is lost and the GitHub backup
- * is a fast-forward.
+ * `main` on top of the old history, so nothing is lost. With an origin (the
+ * project's repo in the agency org) main is first caught up to origin/main
+ * and the commit is pushed, so the host (Vercel) deploys it like a publish.
  *
  * Built entirely in `staging` and swapped in with two renames: a failure at
- * any step leaves the original workspace untouched. Everything untracked in
+ * any step (the push included) leaves the original workspace untouched. Everything untracked in
  * the old tree (node_modules, the install marker, analyzer wrapper configs,
  * .astro/, dist/) stays behind with it, so a framework switch (Astro → Vite →
  * static) starts the next session with a clean install and a fresh boot plan.
@@ -81,12 +82,18 @@ export const replaceWorkspace = async ({
     await rm(join(staging, '.git'), { recursive: true, force: true });
   }
 
-  // History + config (cp.backupRepo, info/exclude) come along; the working
-  // tree does not.
+  // History + config (origin, info/exclude) come along; the working tree
+  // does not.
   await cp(join(dir, '.git'), join(staging, '.git'), {
     recursive: true,
     verbatimSymlinks: true,
   });
+  const remote = await hasOrigin(staging);
+  if (remote) {
+    // Production is origin/main: build on top of it, not a stale local main.
+    await git(staging, ['fetch', 'origin', 'main'], authFor(staging));
+    await git(staging, ['update-ref', 'refs/heads/main', 'refs/remotes/origin/main']);
+  }
 
   // Whatever branch a session had checked out, the commit lands on main with
   // main's index as the base: add -A then stages every old file's deletion
@@ -109,6 +116,9 @@ export const replaceWorkspace = async ({
   // Session branches were cut from the old source; they're meaningless now.
   await deletePreviewBranches(staging);
   const sha = await git(staging, ['rev-parse', 'HEAD']);
+  if (remote) {
+    await git(staging, ['push', 'origin', 'main'], authFor(staging));
+  }
 
   // Two renames on one volume. Between them the dir is briefly absent; the
   // lock keeps sessions from starting in that window.

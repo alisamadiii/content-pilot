@@ -5,7 +5,7 @@ import { removeSessionUploads } from '@/lib/uploads';
 
 /**
  * Stop every live editing session of a project before its source is swapped
- * (zip replace, pull from the GitHub backup). Sessions still booting own the
+ * (zip replace). Sessions still booting own the
  * clone (npm install, checkout), so replacing the tree under them would race:
  * the caller gets `booting: true` and answers 409. Ready/paused sessions are
  * killed by pid (the supervisor and this app share the pid namespace), their

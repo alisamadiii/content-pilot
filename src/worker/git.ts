@@ -46,9 +46,6 @@ export const sanitize = (text: string) => {
   for (const secret of githubAppSecrets()) {
     out = out.split(secret).join('[REDACTED]');
   }
-  if (config.githubBackupToken) {
-    out = out.split(config.githubBackupToken).join('[REDACTED]');
-  }
   return out.replace(
     /Authorization: Basic [A-Za-z0-9+/=]+/g,
     'Authorization: [REDACTED]'
@@ -354,7 +351,7 @@ export const resetBranchToDefault = async (params: {
 /**
  * Publishes a session branch: squashes it into the repo's default branch as
  * ONE commit authored by `author` (the project owner — services that license
- * git contributors, like Netlify, then see a known collaborator on the branch
+ * git contributors, like Vercel, then see a known collaborator on the branch
  * they build), and pushes. Replaces the old GitHub PR + API squash-merge,
  * whose squash commit was always authored by the app bot.
  *
@@ -373,7 +370,7 @@ export const squashIntoDefault = async (params: {
   // Committer is always the bot identity; --author (which beats the
   // GIT_AUTHOR_* env, unlike -c user.*) carries the owner. GitHub renders
   // "owner authored and bot committed" — transparent about the AI, while
-  // git-contributor licensing (Netlify) only counts authors.
+  // git-contributor checks (Vercel) only count authors.
   const identity = [
     '-c',
     `user.name=${config.gitAuthorName}`,
@@ -447,7 +444,7 @@ export const commitAndPush = async (params: {
   message: string;
   /**
    * Commit identity override (the session's owner attribution — a real
-   * collaborator for git-contributor licensing like Netlify's). Falls back to
+   * collaborator for git-contributor checks like Vercel's). Falls back to
    * the GIT_AUTHOR_* env (the app bot).
    */
   author?: { name: string; email: string } | null;

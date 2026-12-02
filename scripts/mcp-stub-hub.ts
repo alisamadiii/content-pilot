@@ -109,7 +109,7 @@ createServer(async (req, res) => {
     }
     if (published.status !== 200) return json(502, { error: `pilot publish failed (${published.status})` });
     await pilot(`/api/v1/sessions/${body.sessionId}`, { action: 'close', reason: 'published' });
-    return json(200, { merged: Boolean(published.json?.changed), sha: published.json?.sha ?? null, netlify: null });
+    return json(200, { merged: Boolean(published.json?.changed), sha: published.json?.sha ?? null });
   }
 
   json(404, { error: 'not found' });

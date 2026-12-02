@@ -1,7 +1,7 @@
 /**
  * One MCP write at a time per project. Hosts happily issue several tool calls
  * in parallel; two `git add -A && git commit` runs on the same clone would
- * interleave. Same promise-chain pattern as `queueBackup` in worker/backup.ts.
+ * interleave. A per-project promise chain.
  * Process-local, which is enough: there is one Next process per container.
  */
 const chains = new Map<string, Promise<unknown>>();

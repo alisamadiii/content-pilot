@@ -22,9 +22,8 @@ import { extractCredentials, sessionCorsHeaders } from '@/lib/request-credential
 import { removeProjectSettings } from '@/lib/settings';
 import { isProjectId } from '@/lib/project-id';
 import { removeSessionUploads } from '@/lib/uploads';
-import { backupState } from '@/worker/backup';
 import { config, ensureWorkspace } from '@/worker/config';
-import { hasOrigin, repoDir } from '@/worker/git';
+import { repoDir } from '@/worker/git';
 import {
   acquireReplaceLock,
   importsRoot,
@@ -44,10 +43,12 @@ export const runtime = 'nodejs';
  *    uploads), and the per-project settings overrides. Any live editing session
  *    is auto-closed (its dev server killed by pid), so delete never 409s.
  *    Runs for GitHub and upload projects alike. The hub archives the
- *    project's GitHub backup repo.
- *  - POST: replace an upload project's whole source with a new zip (hub
- *    "Import" inside a project). Api key or a one-time `scope:'replace'`
- *    token; the browser streams the zip here directly, like the first import.
+ *    project's org repo and deletes its Vercel project.
+ *  - POST: replace a hosted project's whole source with a new zip (hub
+ *    "Import" inside a project; the hub only offers it for agency-org repos)
+ *    and push it, so the host deploys. Api key or a one-time
+ *    `scope:'replace'` token; the browser streams the zip here directly,
+ *    like the first import.
  */
 
 const authenticate = async (request: Request) => {
@@ -76,11 +77,7 @@ export const GET = async (
     const check = checkFramework(dir);
     framework = check.ok ? check.framework : null;
   }
-  return Response.json({
-    exists,
-    framework,
-    backup: exists ? await backupState(dir) : null,
-  });
+  return Response.json({ exists, framework });
 };
 
 export const DELETE = async (
@@ -177,12 +174,6 @@ export const POST = async (
     return Response.json(
       { error: "This project's files are missing from the preview server." },
       { status: 404, headers }
-    );
-  }
-  if (await hasOrigin(dir)) {
-    return Response.json(
-      { error: 'GitHub projects update through GitHub, not an upload.' },
-      { status: 400, headers }
     );
   }
   if (declaredTooLarge(request)) {
