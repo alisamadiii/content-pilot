@@ -1,4 +1,5 @@
 import { authForRepo, git, parseRemote, repoDir } from './git';
+import { installationTokenFor, isGithubAppConfigured } from './github-app';
 
 /**
  * Turns an uploaded (origin-less) workspace into a normal GitHub clone: adds
@@ -19,6 +20,11 @@ export const attachOrigin = async (params: {
   const dir = repoDir(params.projectId);
   const url = `https://github.com/${params.owner}/${params.repo}.git`;
   const auth = authForRepo(params.owner, params.repo);
+  if (isGithubAppConfigured() && !(await installationTokenFor(params.owner, params.repo))) {
+    throw new Error(
+      `The GitHub App isn't installed on ${params.owner}. Install it there with access to all repositories, then try again.`
+    );
+  }
 
   const current = await git(dir, ['remote', 'get-url', 'origin']).catch(() => '');
   if (current) {
