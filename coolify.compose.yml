@@ -25,8 +25,8 @@ services:
       - POLL_INTERVAL_MS=300000
       - JOB_TIMEOUT_MS=600000
       - CLAUDE_MODEL=haiku
-      - GIT_AUTHOR_NAME=AI Edit Bot
-      - GIT_AUTHOR_EMAIL=ai-edits@alisamadii.com
+      - GIT_AUTHOR_NAME=alisamadiii
+      - GIT_AUTHOR_EMAIL=alisamadi8305@gmail.com
     volumes:
       - cp-workspace:/data/workspace
       - cp-claude:/home/nextjs/.claude

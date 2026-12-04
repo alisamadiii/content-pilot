@@ -1,4 +1,4 @@
-import { authForRepo, git, parseRemote, repoDir } from './git';
+import { authForRepo, git, repoDir } from './git';
 import { installationTokenFor, isGithubAppConfigured } from './github-app';
 
 /**
@@ -10,7 +10,7 @@ import { installationTokenFor, isGithubAppConfigured } from './github-app';
  *
  * The local `main` is the source of truth at attach time (the org repo is
  * new, or an old backup mirror of this same main), so the push is forced.
- * Idempotent: an origin that already points at owner/repo is re-pushed.
+ * Idempotent: re-running re-pushes; an origin pointing elsewhere is re-pointed.
  */
 export const attachOrigin = async (params: {
   projectId: string;
@@ -26,17 +26,13 @@ export const attachOrigin = async (params: {
     );
   }
 
+  // The hub owns which repo: an origin left by a rolled-back attempt (its
+  // repo deleted) is simply re-pointed.
   const current = await git(dir, ['remote', 'get-url', 'origin']).catch(() => '');
-  if (current) {
-    const parsed = parseRemote(current);
-    const same =
-      parsed?.owner.toLowerCase() === params.owner.toLowerCase() &&
-      parsed?.repo.toLowerCase() === params.repo.toLowerCase();
-    if (!same) {
-      throw new Error('This project is already linked to a different repository.');
-    }
-  } else {
+  if (!current) {
     await git(dir, ['remote', 'add', 'origin', url]);
+  } else if (current !== url) {
+    await git(dir, ['remote', 'set-url', 'origin', url]);
   }
 
   await git(dir, ['push', '--force', 'origin', 'refs/heads/main:refs/heads/main'], auth);
