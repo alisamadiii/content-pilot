@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { before, test } from 'node:test';
 import { execFileSync } from 'child_process';
-import { existsSync, mkdtempSync, writeFileSync } from 'fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 
@@ -127,4 +127,59 @@ test('syncLocalRepo throws a client-facing error when the workspace is gone', as
     g.syncLocalRepo({ projectId: '22222222-2222-4222-8222-222222222222', branch: 'preview/x' }),
     /missing from the preview server/
   );
+});
+
+// ------------------------------------------- hosted upload (origin attached)
+// 2026-12-05: Bunny's (an upload the hub later hosted in the agency org)
+// previewed an old nav. The owner's developer had pushed to the org repo
+// directly and syncLocalRepo never fetched. Once a workspace has an origin
+// it syncs from it like any GitHub project.
+test('syncLocalRepo with an origin fetches it and bases a new preview branch on the latest origin/main', async () => {
+  const origin = join(ws, 'hosted-origin.git');
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin]);
+  sh(work, ['checkout', '-q', 'main']);
+  sh(work, ['remote', 'add', 'origin', origin]);
+  sh(work, ['push', '-q', '-u', 'origin', 'main']);
+  sh(work, ['remote', 'set-head', 'origin', 'main']);
+  assert.equal(await g.hasOrigin(work), true);
+
+  // Someone else pushes to main (developer commit straight to the org repo).
+  const other = join(ws, 'developer');
+  execFileSync('git', ['clone', '-q', origin, other]);
+  writeFileSync(join(other, 'index.html'), '<h1>pushed by the developer</h1>\n');
+  sh(other, ['add', '-A']);
+  sh(other, ['commit', '-qm', 'nav: drop Home']);
+  sh(other, ['push', '-q', 'origin', 'main']);
+  const newMain = sh(other, ['rev-parse', 'HEAD']);
+
+  const dir = await g.syncLocalRepo({ projectId: '11111111-1111-4111-8111-111111111111', branch: 'preview/hosted1' });
+  assert.equal(dir, work);
+  assert.equal(sh(work, ['rev-parse', '--abbrev-ref', 'HEAD']), 'preview/hosted1');
+  assert.equal(sh(work, ['rev-parse', 'HEAD']), newMain);
+  assert.equal(readFileSync(join(work, 'index.html'), 'utf8'), '<h1>pushed by the developer</h1>\n');
+  assert.equal(await g.baseRef(work), 'origin/main');
+});
+
+test('syncLocalRepo with an origin: a revived preview branch is reset to its pushed state, then freshenPreviewBranch moves it onto the newer main', async () => {
+  const origin = join(ws, 'hosted-origin.git');
+  // The session committed + pushed one edit on preview/hosted1.
+  writeFileSync(join(work, 'about.html'), '<p>about</p>\n');
+  await g.commitAndPush({ dir: work, branch: 'preview/hosted1', message: 'AI session edit: about' });
+  const editSha = sh(work, ['rev-parse', 'HEAD']);
+  assert.equal(sh(origin, ['rev-parse', 'preview/hosted1']), editSha, 'precondition: pushed');
+
+  const other = join(ws, 'developer');
+  writeFileSync(join(other, 'index.html'), '<h1>v3 from the developer</h1>\n');
+  sh(other, ['add', '-A']);
+  sh(other, ['commit', '-qm', 'main moves again']);
+  sh(other, ['push', '-q', 'origin', 'main']);
+  const newMain = sh(other, ['rev-parse', 'HEAD']);
+
+  const dir = await g.syncLocalRepo({ projectId: '11111111-1111-4111-8111-111111111111', branch: 'preview/hosted1' });
+  assert.equal(sh(dir, ['rev-parse', 'HEAD']), editSha, 'sync alone keeps the pushed state');
+  assert.equal(await g.freshenPreviewBranch({ dir, branch: 'preview/hosted1' }), 'rebased');
+  assert.equal(sh(dir, ['rev-parse', 'HEAD~1']), newMain);
+  assert.equal(readFileSync(join(dir, 'index.html'), 'utf8'), '<h1>v3 from the developer</h1>\n');
+  assert.equal(readFileSync(join(dir, 'about.html'), 'utf8'), '<p>about</p>\n');
+  assert.equal(sh(origin, ['rev-parse', 'preview/hosted1']), sh(dir, ['rev-parse', 'HEAD']), 'force-pushed');
 });

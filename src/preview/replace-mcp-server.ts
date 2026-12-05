@@ -3,8 +3,12 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod';
 import { describeReplace, REPLACE_TOOL_DESCRIPTION, replaceInFiles } from './replace-in-files';
 import {
+  END_SESSION_DESCRIPTION,
+  END_SESSION_TOOL_TEXT,
   LIST_CHANGES_DESCRIPTION,
   listChangesText,
+  PUBLISH_DESCRIPTION,
+  PUBLISH_TOOL_TEXT,
   REVERT_FILES_DESCRIPTION,
   revertText,
   revertToolInput,
@@ -12,7 +16,7 @@ import {
 
 /**
  * Stdio MCP server exposing the session tools (`replace_in_files`,
- * `list_changes`, `revert_files`) to the Gemini CLI (Claude gets the same
+ * `list_changes`, `revert_files`, `publish`, `end_session`) to the Gemini CLI (Claude gets the same
  * tools in-process via createSdkMcpServer). Registered once in the
  * isolated Gemini settings (gemini-setup.ts); the CLI spawns it per run with
  * the session clone as cwd, which is the only thing it reads — so a server
@@ -55,6 +59,17 @@ const main = async () => {
       const result = await revertText(dir, paths);
       return { content: [{ type: 'text', text: result.text }], isError: !result.ok };
     }
+  );
+  // Intent only; chat.ts acts on the call after the turn (see pilot-tools.ts).
+  server.registerTool(
+    'publish',
+    { description: PUBLISH_DESCRIPTION, inputSchema: {} },
+    async () => ({ content: [{ type: 'text', text: PUBLISH_TOOL_TEXT }] })
+  );
+  server.registerTool(
+    'end_session',
+    { description: END_SESSION_DESCRIPTION, inputSchema: {} },
+    async () => ({ content: [{ type: 'text', text: END_SESSION_TOOL_TEXT }] })
   );
   await server.connect(new StdioServerTransport());
 };

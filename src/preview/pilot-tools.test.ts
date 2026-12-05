@@ -6,7 +6,15 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { promisify } from 'util';
-import { listChangesText, revertText, revertToolInput } from './pilot-tools';
+import {
+  END_SESSION_DESCRIPTION,
+  END_SESSION_TOOL_TEXT,
+  listChangesText,
+  PUBLISH_DESCRIPTION,
+  PUBLISH_TOOL_TEXT,
+  revertText,
+  revertToolInput,
+} from './pilot-tools';
 
 // The session tools the hub chat shares with the MCP connector (2026-12-05).
 // Same fixture shape as restore-files.test.ts: production on origin/main, a
@@ -82,4 +90,18 @@ test('revertToolInput: 1..50 non-empty paths, nothing else', () => {
   assert.equal(schema.safeParse([]).success, false);
   assert.equal(schema.safeParse(['']).success, false);
   assert.equal(schema.safeParse(Array.from({ length: 51 }, (_, i) => `f${i}`)).success, false);
+});
+
+// publish / end_session (2026-12-05): clients told the chat "publish it" and
+// nothing went live. The tools record intent only; the hub acts after the turn.
+test('publish / end_session descriptions tell the model to act only on the owner\'s ask, and the tool texts say the action runs after the reply', () => {
+  assert.match(PUBLISH_DESCRIPTION, /only when the owner asks to publish, go live or make it live/);
+  assert.match(PUBLISH_DESCRIPTION, /runs right after your reply/);
+  assert.match(END_SESSION_DESCRIPTION, /only when the owner asks to end, cancel or discard/);
+  assert.match(END_SESSION_DESCRIPTION, /Irreversible/);
+  assert.match(PUBLISH_TOOL_TEXT, /as soon as this reply is finished/);
+  assert.match(END_SESSION_TOOL_TEXT, /discarded as soon as this reply is finished/);
+  for (const text of [PUBLISH_DESCRIPTION, END_SESSION_DESCRIPTION, PUBLISH_TOOL_TEXT, END_SESSION_TOOL_TEXT]) {
+    assert.doesNotMatch(text, /—/);
+  }
 });

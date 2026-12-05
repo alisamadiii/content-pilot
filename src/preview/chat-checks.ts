@@ -25,6 +25,41 @@ export const countToolUses = (event: unknown): number => {
   ).length;
 };
 
+/** What the owner asked the turn to do with the session once it is over. */
+export type SessionAction = 'publish' | 'end';
+
+const SESSION_ACTION_TOOLS: Record<string, SessionAction> = {
+  mcp__pilot__publish: 'publish',
+  mcp__pilot__end_session: 'end',
+};
+
+/**
+ * The publish / end_session tool call in a forwarded agent event, if any.
+ * Same event shape as countToolUses (Gemini names are mapped to the SDK
+ * names before they get here).
+ */
+export const requestedSessionAction = (event: unknown): SessionAction | null => {
+  if ((event as { type?: string })?.type !== 'assistant') return null;
+  const content = (event as { message?: { content?: unknown } })?.message?.content;
+  if (!Array.isArray(content)) return null;
+  for (const block of content) {
+    const b = block as { type?: string; name?: string };
+    if (b?.type === 'tool_use' && b.name && b.name in SESSION_ACTION_TOOLS) {
+      return SESSION_ACTION_TOOLS[b.name];
+    }
+  }
+  return null;
+};
+
+/** Publish beats end when a turn asked for both: going live is the safer read. */
+export const mergeSessionAction = (
+  current: SessionAction | null,
+  next: SessionAction | null
+): SessionAction | null => {
+  if (current === 'publish' || next === 'publish') return 'publish';
+  return next ?? current;
+};
+
 export const stripHtml = (html: string) =>
   html
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')

@@ -44,6 +44,11 @@ export const TOOL_NAME_MAP: Record<string, string> = {
   // kept for older streams/hallucinated calls.
   replace_in_files: 'mcp__pilot__replace_in_files',
   mcp_pilot_replace_in_files: 'mcp__pilot__replace_in_files',
+  mcp_pilot_list_changes: 'mcp__pilot__list_changes',
+  mcp_pilot_revert_files: 'mcp__pilot__revert_files',
+  // chat.ts reads these two off the stream to publish / end after the turn.
+  mcp_pilot_publish: 'mcp__pilot__publish',
+  mcp_pilot_end_session: 'mcp__pilot__end_session',
 };
 
 const firstString = (

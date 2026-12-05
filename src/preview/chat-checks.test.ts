@@ -8,8 +8,10 @@ import {
   commitTitle,
   countToolUses,
   MAX_REPAIR_RUNS,
+  mergeSessionAction,
   PAGE_PROBE_TIMEOUT_MS,
   REJECTED_MESSAGE,
+  requestedSessionAction,
   stripHtml,
   touchesSharedCms,
   verifyChanges,
@@ -157,4 +159,31 @@ test('a 5xx whose body cannot be read still reports the status', async () => {
     await verifyChanges(dir, port, ['page.astro'], '/x', brokenBody),
     'GET /x now returns 503. Dev server error: '
   );
+});
+
+// publish / end_session are intent-only tools (2026-12-05): chat.ts reads the
+// call off the agent stream and emits session-action after the turn.
+const assistant = (...blocks: unknown[]) => ({ type: 'assistant', message: { content: blocks } });
+const use = (name: string) => ({ type: 'tool_use', id: 't', name, input: {} });
+
+test('requestedSessionAction: publish / end_session tool_use in an assistant event', () => {
+  assert.equal(requestedSessionAction(assistant(use('Read'), use('mcp__pilot__publish'))), 'publish');
+  assert.equal(requestedSessionAction(assistant(use('mcp__pilot__end_session'))), 'end');
+});
+
+test('requestedSessionAction: other tools, text blocks, stream_event and user events are null', () => {
+  assert.equal(requestedSessionAction(assistant(use('mcp__pilot__revert_files'), { type: 'text', text: 'publish' })), null);
+  assert.equal(requestedSessionAction({ type: 'stream_event', event: { type: 'content_block_start' } }), null);
+  assert.equal(requestedSessionAction({ type: 'user', message: { content: [use('mcp__pilot__publish')] } }), null);
+  assert.equal(requestedSessionAction(null), null);
+  assert.equal(requestedSessionAction(assistant()), null);
+});
+
+test('mergeSessionAction: publish wins over end in either order; null keeps the current value', () => {
+  assert.equal(mergeSessionAction(null, null), null);
+  assert.equal(mergeSessionAction(null, 'end'), 'end');
+  assert.equal(mergeSessionAction('end', null), 'end');
+  assert.equal(mergeSessionAction('end', 'publish'), 'publish');
+  assert.equal(mergeSessionAction('publish', 'end'), 'publish');
+  assert.equal(mergeSessionAction('publish', null), 'publish');
 });

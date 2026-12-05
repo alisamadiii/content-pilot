@@ -9,6 +9,7 @@ import {
   githubAppSecrets,
   installationTokenFor,
 } from './github-app';
+import { isPreviewBranch } from '../preview/branch-name';
 
 const execFileAsync = promisify(execFile);
 
@@ -220,12 +221,17 @@ export const syncRepo = async (params: {
 
   await settlePushes(dir);
   await git(dir, ['fetch', 'origin', '--prune'], auth);
+  await checkoutBranchFromOrigin(dir, params.branch, auth);
+  return dir;
+};
 
-  const remoteHead = await git(
-    dir,
-    ['ls-remote', '--heads', 'origin', params.branch],
-    auth
-  );
+/**
+ * After a fetch: puts the clone on `branch`, reset to its pushed state when
+ * origin has it, else freshly branched off origin/<default>. Shared by
+ * syncRepo and the hosted-upload path of syncLocalRepo.
+ */
+const checkoutBranchFromOrigin = async (dir: string, branch: string, auth: GitAuth) => {
+  const remoteHead = await git(dir, ['ls-remote', '--heads', 'origin', branch], auth);
 
   if (remoteHead.trim()) {
     // Session edits are pushed after the reply (pushInBackground), possibly
@@ -234,28 +240,81 @@ export const syncRepo = async (params: {
     const ahead = await git(dir, [
       'rev-list',
       '--count',
-      `origin/${params.branch}..${params.branch}`,
+      `origin/${branch}..${branch}`,
     ]).catch(() => '0');
     if (Number(ahead) > 0) {
       try {
-        await git(dir, ['push', 'origin', params.branch], auth);
-        await git(dir, ['fetch', 'origin', params.branch], auth);
+        await git(dir, ['push', 'origin', branch], auth);
+        await git(dir, ['fetch', 'origin', branch], auth);
       } catch (error) {
-        console.warn(`[git] could not push ${ahead} local commit(s) on ${params.branch}: ${(error as Error).message}`);
+        console.warn(`[git] could not push ${ahead} local commit(s) on ${branch}: ${(error as Error).message}`);
       }
     }
     // Branch exists remotely — check it out and reset to it.
-    await git(dir, ['checkout', '-B', params.branch, `origin/${params.branch}`]);
-    await git(dir, ['reset', '--hard', `origin/${params.branch}`]);
+    await git(dir, ['checkout', '-B', branch, `origin/${branch}`]);
+    await git(dir, ['reset', '--hard', `origin/${branch}`]);
   } else {
     // New branch — base it on the repo's default branch.
     const base = await defaultBranch(dir);
     await git(dir, ['checkout', '-B', base, `origin/${base}`]);
     await git(dir, ['reset', '--hard', `origin/${base}`]);
-    await git(dir, ['checkout', '-B', params.branch]);
+    await git(dir, ['checkout', '-B', branch]);
   }
   await git(dir, ['clean', '-fd']);
-  return dir;
+};
+
+/**
+ * Brings an ephemeral preview/<id> branch up to date with production before
+ * a session serves it. A revived (or joined) session otherwise keeps the
+ * main it was branched from, and a hosted upload whose GitHub main moved
+ * without the pilot (an owner pushing directly) would preview the old tree:
+ * 2026-12-05, Bunny's preview still showed a nav link that was gone live.
+ *
+ *  - no session commits yet → the branch simply becomes the latest base;
+ *  - session commits → rebased onto it; a conflict leaves the branch as it
+ *    was (publish reports the conflict later, nothing is lost).
+ * Named branches are what the owner asked to see and are left alone. The
+ * caller has already fetched (syncRepo / syncLocalRepo). The rewritten
+ * branch is force-pushed only where origin already had it, so a never-pushed
+ * branch stays unpushed (the hub reads "no remote ref" as "no edits").
+ */
+export const freshenPreviewBranch = async (params: {
+  dir: string;
+  branch: string;
+}): Promise<'skipped' | 'fresh' | 'reset' | 'rebased' | 'conflict'> => {
+  if (!isPreviewBranch(params.branch)) return 'skipped';
+  const { dir, branch } = params;
+  const remote = await hasOrigin(dir);
+  const base = await baseRef(dir);
+  const baseSha = await git(dir, ['rev-parse', base]);
+  const mergeBase = await git(dir, ['merge-base', branch, base]).catch(() => '');
+  if (mergeBase === baseSha) return 'fresh';
+
+  const ahead = Number(await git(dir, ['rev-list', '--count', `${base}..${branch}`]));
+  let outcome: 'reset' | 'rebased';
+  if (ahead === 0) {
+    await git(dir, ['checkout', '-B', branch, base]);
+    outcome = 'reset';
+  } else {
+    await git(dir, ['checkout', branch]);
+    try {
+      await git(dir, [...botIdentity(), 'rebase', base]);
+    } catch {
+      await git(dir, ['rebase', '--abort']).catch(() => '');
+      await git(dir, ['checkout', branch]).catch(() => '');
+      return 'conflict';
+    }
+    outcome = 'rebased';
+  }
+  await git(dir, ['clean', '-fd']);
+  if (remote) {
+    const auth = authFor(dir);
+    const pushed = await git(dir, ['ls-remote', '--heads', 'origin', branch], auth);
+    if (pushed.trim()) {
+      await git(dir, ['push', '--force', 'origin', branch], auth);
+    }
+  }
+  return outcome;
 };
 
 /**
@@ -263,7 +322,12 @@ export const syncRepo = async (params: {
  * import endpoint (extracted zip + `git init`, local branch `main`, no origin)
  * and can never be re-cloned, so a missing dir is a hard, client-facing error.
  * Puts the clone on `branch` (reviving it if it exists, else branching off
- * main) with a clean tree. Local commits are authoritative — reset --hard
+ * main) with a clean tree.
+ *
+ * Once the hub has hosted the project (attachOrigin: org repo + Vercel), the
+ * workspace has an origin that other people push to (the owner's developer,
+ * a direct commit on GitHub), so it syncs from origin exactly like a GitHub
+ * project. Before that, local commits are authoritative — reset --hard
  * targets the branch's own HEAD, there is no remote to reset to.
  */
 export const syncLocalRepo = async (params: {
@@ -275,6 +339,13 @@ export const syncLocalRepo = async (params: {
     throw new Error(
       "This uploaded project's files are missing from the preview server. Re-import the project to continue."
     );
+  }
+  if (await hasOrigin(dir)) {
+    const auth = authFor(dir);
+    await settlePushes(dir);
+    await git(dir, ['fetch', 'origin', '--prune'], auth);
+    await checkoutBranchFromOrigin(dir, params.branch, auth);
+    return dir;
   }
   const branches = await git(dir, [
     'for-each-ref',

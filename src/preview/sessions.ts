@@ -15,7 +15,9 @@ import { getProjectEnv } from '@/lib/settings';
 import { removeSessionUploads } from '@/lib/uploads';
 import { removeGeminiSystemPrompt } from './gemini-system-prompt';
 import {
+  baseRef,
   discardChanges,
+  freshenPreviewBranch,
   resetBranchToDefault,
   sanitize,
   syncLocalRepo,
@@ -249,6 +251,15 @@ export const startSession = async (row: SessionRow) => {
             repo: row.repo,
             branch: row.branch,
           });
+    // The preview must show today's production, not the main this branch
+    // was cut from: a revived session, or a hosted upload whose GitHub main
+    // moved behind the pilot's back, starts from the freshly fetched base.
+    const freshened = await freshenPreviewBranch({ dir, branch: row.branch });
+    if (freshened === 'reset' || freshened === 'rebased') {
+      log(`session ${row.id}: preview branch ${freshened} onto the latest ${await baseRef(dir)}`);
+    } else if (freshened === 'conflict') {
+      log(`session ${row.id}: preview branch kept as is, its edits conflict with the latest production`);
+    }
 
     try {
       assertSiteRoot(dir);

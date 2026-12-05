@@ -66,6 +66,8 @@ export const GEMINI_MCP_TOOL_NAMES = [
   'mcp_pilot_replace_in_files',
   'mcp_pilot_list_changes',
   'mcp_pilot_revert_files',
+  'mcp_pilot_publish',
+  'mcp_pilot_end_session',
 ];
 
 /** The only tools an edit session needs. Everything else is unlisted. */

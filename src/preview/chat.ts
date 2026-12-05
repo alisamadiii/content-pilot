@@ -7,6 +7,9 @@ import {
   commitTitle,
   countToolUses,
   MAX_REPAIR_RUNS,
+  mergeSessionAction,
+  requestedSessionAction,
+  type SessionAction,
   REJECTED_MESSAGE,
   verifyChanges,
 } from './chat-checks';
@@ -278,8 +281,12 @@ const processMessage = async (row: MessageRow) => {
   // per token.
   let pending: unknown[] = [];
   let toolCalls = 0;
+  // publish / end_session are intent-only tools: noted here, acted on by the
+  // hub after the turn succeeds (a failed turn discards its edits instead).
+  let sessionAction: SessionAction | null = null;
   const onEvent = (event: unknown) => {
     toolCalls += countToolUses(event);
+    sessionAction = mergeSessionAction(sessionAction, requestedSessionAction(event));
     pending.push(event);
   };
   const flush = async () => {
@@ -644,6 +651,11 @@ const processMessage = async (row: MessageRow) => {
       scrubSkillJargon(resultText, invocation?.name ?? null) || 'Done.',
       costIsCumulative
     );
+    if (sessionAction) {
+      // After message-done so the hub sees the turn finished (the pilot's
+      // publish refuses an in-flight message) and runs its publish / close.
+      await emitEvent(row.sessionId, 'session-action', { action: sessionAction }, row.id);
+    }
     log(
       `session ${row.sessionId}: message #${row.id} done${sha ? ` — ${sha.slice(0, 7)}` : ' (no changes)'} [${provider} tools=${toolCalls} in=${usage.inputTokens ?? '?'} out=${usage.outputTokens ?? '?'}]`
     );

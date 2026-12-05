@@ -12,8 +12,12 @@ import { previewConfig } from './config';
 import { describeReplace, REPLACE_TOOL_DESCRIPTION, replaceInFiles } from './replace-in-files';
 import { replaceToolInput } from './replace-mcp-server';
 import {
+  END_SESSION_DESCRIPTION,
+  END_SESSION_TOOL_TEXT,
   LIST_CHANGES_DESCRIPTION,
   listChangesText,
+  PUBLISH_DESCRIPTION,
+  PUBLISH_TOOL_TEXT,
   REVERT_FILES_DESCRIPTION,
   revertText,
   revertToolInput,
@@ -25,6 +29,8 @@ export const PILOT_TOOL_NAMES = [
   REPLACE_TOOL_NAME,
   'mcp__pilot__list_changes',
   'mcp__pilot__revert_files',
+  'mcp__pilot__publish',
+  'mcp__pilot__end_session',
 ];
 
 /**
@@ -52,6 +58,13 @@ export const pilotTools = (cwd: string) =>
         const result = await revertText(cwd, paths);
         return { content: [{ type: 'text', text: result.text }], isError: !result.ok };
       }),
+      // Intent only; chat.ts acts on the call after the turn (see pilot-tools.ts).
+      tool('publish', PUBLISH_DESCRIPTION, {}, async () => ({
+        content: [{ type: 'text', text: PUBLISH_TOOL_TEXT }],
+      })),
+      tool('end_session', END_SESSION_DESCRIPTION, {}, async () => ({
+        content: [{ type: 'text', text: END_SESSION_TOOL_TEXT }],
+      })),
     ],
   });
 

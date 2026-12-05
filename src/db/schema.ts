@@ -289,6 +289,10 @@ export const PREVIEW_EVENT_TYPE_VALUES = [
   // The dev server was respawned (restart action or new env values); the
   // client reloads the preview frame.
   'restarted',
+  // The chat AI called publish / end_session; payload { action: 'publish' |
+  // 'end' }. Emitted after message-done of a successful turn. The hub performs
+  // it (role check, feature gate, GitHub branch cleanup live there).
+  'session-action',
 ] as const;
 export type PreviewEventType = (typeof PREVIEW_EVENT_TYPE_VALUES)[number];
 

@@ -16,7 +16,8 @@ test('settings expose only the six edit tools plus our MCP tools — never shell
   // 2026-10-18: the pilot MCP tool joins the allowlist under the CLI registry
   // name (tools.core also filters MCP tools) — deliberate change, see the
   // dedicated test below. 2026-12-05: list_changes + revert_files join it
-  // (the chat shares the MCP connector's session tools).
+  // (the chat shares the MCP connector's session tools). DELIBERATELY changed
+  // again 2026-12-05: publish + end_session join it.
   assert.deepEqual(s.tools.core, [
     'read_file',
     'replace',
@@ -27,6 +28,8 @@ test('settings expose only the six edit tools plus our MCP tools — never shell
     'mcp_pilot_replace_in_files',
     'mcp_pilot_list_changes',
     'mcp_pilot_revert_files',
+    'mcp_pilot_publish',
+    'mcp_pilot_end_session',
   ]);
   assert.deepEqual(s.tools.core, GEMINI_CORE_TOOLS);
   for (const banned of ['run_shell_command', 'web_fetch', 'google_web_search', 'activate_skill']) {
@@ -119,7 +122,14 @@ test('tools.core lists the pilot MCP tool under the CLI registry name, or the mo
   const { buildGeminiSettings, GEMINI_MCP_TOOL_NAMES } = await import('./gemini-setup');
   const s = buildGeminiSettings('gemini-3.1-flash-lite');
   // 2026-12-05: list_changes + revert_files join replace_in_files.
-  assert.deepEqual(GEMINI_MCP_TOOL_NAMES, ['mcp_pilot_replace_in_files', 'mcp_pilot_list_changes', 'mcp_pilot_revert_files']);
+  // DELIBERATELY changed 2026-12-05 (later the same day): publish + end_session added.
+  assert.deepEqual(GEMINI_MCP_TOOL_NAMES, [
+    'mcp_pilot_replace_in_files',
+    'mcp_pilot_list_changes',
+    'mcp_pilot_revert_files',
+    'mcp_pilot_publish',
+    'mcp_pilot_end_session',
+  ]);
   for (const name of GEMINI_MCP_TOOL_NAMES) assert.ok(s.tools.core.includes(name), name);
   // Built-ins the editor relies on stay listed.
   for (const name of ['read_file', 'replace', 'write_file', 'glob', 'grep_search', 'list_directory']) {

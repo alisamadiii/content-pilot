@@ -35,7 +35,15 @@ test('IMAGE_PATH mirrors the Gemini policy: raster formats only, svg is not bloc
 
 // 2026-12-05: the chat gets the MCP connector's session tools (undo for real
 // instead of a canned "use the Changes button" reply).
-test('chat allowlist names replace_in_files, list_changes and revert_files under the SDK mcp__pilot__ prefix (2026-12-05)', () => {
-  assert.deepEqual(PILOT_TOOL_NAMES, [REPLACE_TOOL_NAME, 'mcp__pilot__list_changes', 'mcp__pilot__revert_files']);
+// DELIBERATELY changed 2026-12-05 (later the same day): publish and end_session
+// joined the list, so the exact-array assertion grew by two.
+test('chat allowlist names replace_in_files, list_changes, revert_files, publish and end_session under the SDK mcp__pilot__ prefix (2026-12-05)', () => {
+  assert.deepEqual(PILOT_TOOL_NAMES, [
+    REPLACE_TOOL_NAME,
+    'mcp__pilot__list_changes',
+    'mcp__pilot__revert_files',
+    'mcp__pilot__publish',
+    'mcp__pilot__end_session',
+  ]);
   assert.equal(REPLACE_TOOL_NAME, 'mcp__pilot__replace_in_files');
 });

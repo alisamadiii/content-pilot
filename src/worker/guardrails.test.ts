@@ -177,3 +177,14 @@ test('session prompt carries the MCP-style working rules (2026-11-30)', async ()
   assert.ok(prompt.includes('otherwise pick the obvious one and go'));
   assert.ok(!prompt.includes('touch more than ~3 files'));
 });
+
+// Clients said "publish it" in the chat and nothing went live (2026-12-05).
+test('session prompt: publish on the owner\'s ask without confirmation, end_session only after a one-line confirm when edits exist', async () => {
+  const { SESSION_PROMPT: prompt } = await import('./guardrails');
+  assert.match(prompt, /the live preview alone never changes the live site/);
+  assert.match(prompt, /asks to publish, go live or make it live, call publish \(no confirmation needed/);
+  assert.match(prompt, /first call list_changes; if anything changed, ask in one short line/);
+  assert.match(prompt, /call end_session only after they confirm; with nothing changed call end_session right away/);
+  assert.match(prompt, /Never call publish or end_session unless the owner asked for it/);
+  assert.match(prompt, /Only say the site is published or publishing after you called publish/);
+});

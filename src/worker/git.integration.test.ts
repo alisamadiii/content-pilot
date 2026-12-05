@@ -169,3 +169,92 @@ test('resetBranchToDefault points the branch back at origin/main, cleans, and fo
   assert.equal(existsSync(join(work, 'junk.txt')), false);
   assert.equal(existsSync(join(work, 'hero.txt')), false);
 });
+
+// ------------------------------------------------- freshenPreviewBranch
+// 2026-12-05: Bunny's preview showed a nav link that was already gone on the
+// live site. A revived session kept the main it was cut from. Every session
+// start now moves its preview/<id> branch onto the freshly fetched base.
+const freshClone = (id: string) => {
+  const dir = g.repoDir(id);
+  execFileSync('git', ['clone', '-q', origin, dir]);
+  return dir;
+};
+const advanceMain = (file: string, text: string) => {
+  // Earlier tests leave seed on other branches.
+  sh(seed, ['checkout', '-q', 'main']);
+  sh(seed, ['pull', '-q', '--rebase', 'origin', 'main']);
+  writeFileSync(join(seed, file), text);
+  sh(seed, ['add', '-A']);
+  sh(seed, ['commit', '-qm', `main: ${file}`]);
+  sh(seed, ['push', '-q', 'origin', 'main']);
+  return sh(seed, ['rev-parse', 'HEAD']);
+};
+
+test('freshenPreviewBranch: a preview branch with no edits is reset onto the newer origin/main (and force-pushed when origin had it)', async () => {
+  const dir = freshClone('22222222-2222-4222-8222-222222222221');
+  sh(dir, ['checkout', '-q', '-B', 'preview/f1', 'origin/main']);
+  sh(dir, ['push', '-q', 'origin', 'preview/f1']);
+  const newMain = advanceMain('f1.txt', 'moved\n');
+  sh(dir, ['fetch', '-q', 'origin']);
+  assert.equal(await g.freshenPreviewBranch({ dir, branch: 'preview/f1' }), 'reset');
+  assert.equal(sh(dir, ['rev-parse', 'HEAD']), newMain);
+  assert.equal(sh(dir, ['rev-parse', '--abbrev-ref', 'HEAD']), 'preview/f1');
+  assert.equal(existsSync(join(dir, 'f1.txt')), true);
+  assert.equal(sh(origin, ['rev-parse', 'preview/f1']), newMain);
+});
+
+test('freshenPreviewBranch: session edits are rebased onto the newer origin/main and kept', async () => {
+  const dir = freshClone('22222222-2222-4222-8222-222222222222');
+  sh(dir, ['checkout', '-q', '-B', 'preview/f2', 'origin/main']);
+  writeFileSync(join(dir, 'edit.txt'), 'session edit\n');
+  sh(dir, ['add', '-A']);
+  sh(dir, ['commit', '-qm', 'AI session edit: hero']);
+  sh(dir, ['push', '-q', 'origin', 'preview/f2']);
+  const newMain = advanceMain('f2.txt', 'moved again\n');
+  sh(dir, ['fetch', '-q', 'origin']);
+  assert.equal(await g.freshenPreviewBranch({ dir, branch: 'preview/f2' }), 'rebased');
+  assert.equal(sh(dir, ['rev-parse', 'HEAD~1']), newMain, 'rebased on top of the new main');
+  assert.equal(readFileSync(join(dir, 'edit.txt'), 'utf8'), 'session edit\n');
+  assert.equal(existsSync(join(dir, 'f2.txt')), true);
+  assert.equal(sh(dir, ['log', '-1', '--format=%s']), 'AI session edit: hero');
+  assert.equal(sh(origin, ['rev-parse', 'preview/f2']), sh(dir, ['rev-parse', 'HEAD']));
+});
+
+test('freshenPreviewBranch: a never-pushed branch is rewritten locally but not pushed', async () => {
+  const dir = freshClone('22222222-2222-4222-8222-222222222223');
+  sh(dir, ['checkout', '-q', '-B', 'preview/f3', 'origin/main']);
+  const newMain = advanceMain('f3.txt', 'x\n');
+  sh(dir, ['fetch', '-q', 'origin']);
+  assert.equal(await g.freshenPreviewBranch({ dir, branch: 'preview/f3' }), 'reset');
+  assert.equal(sh(dir, ['rev-parse', 'HEAD']), newMain);
+  assert.equal(sh(origin, ['ls-remote', '--heads', origin, 'preview/f3']), '');
+});
+
+test('freshenPreviewBranch: conflicting edits leave the branch exactly as it was', async () => {
+  const dir = freshClone('22222222-2222-4222-8222-222222222224');
+  sh(dir, ['checkout', '-q', '-B', 'preview/f4', 'origin/main']);
+  writeFileSync(join(dir, 'a.txt'), 'session version\n');
+  sh(dir, ['add', '-A']);
+  sh(dir, ['commit', '-qm', 'AI session edit: a']);
+  const before = sh(dir, ['rev-parse', 'HEAD']);
+  advanceMain('a.txt', 'production version\n');
+  sh(dir, ['fetch', '-q', 'origin']);
+  assert.equal(await g.freshenPreviewBranch({ dir, branch: 'preview/f4' }), 'conflict');
+  assert.equal(sh(dir, ['rev-parse', 'HEAD']), before);
+  assert.equal(sh(dir, ['rev-parse', '--abbrev-ref', 'HEAD']), 'preview/f4');
+  assert.equal(sh(dir, ['status', '--porcelain']), '');
+  assert.equal(readFileSync(join(dir, 'a.txt'), 'utf8'), 'session version\n');
+});
+
+test('freshenPreviewBranch: already on the latest main → fresh, nothing rewritten; named branches are skipped', async () => {
+  const dir = freshClone('22222222-2222-4222-8222-222222222225');
+  sh(dir, ['checkout', '-q', '-B', 'preview/f5', 'origin/main']);
+  const head = sh(dir, ['rev-parse', 'HEAD']);
+  assert.equal(await g.freshenPreviewBranch({ dir, branch: 'preview/f5' }), 'fresh');
+  assert.equal(sh(dir, ['rev-parse', 'HEAD']), head);
+  // A named branch behind main is what the owner asked to see: untouched.
+  sh(dir, ['fetch', '-q', 'origin']);
+  sh(dir, ['checkout', '-q', '-B', 'feature/redesign', 'origin/main~1']);
+  assert.equal(await g.freshenPreviewBranch({ dir, branch: 'feature/redesign' }), 'skipped');
+  assert.equal(sh(dir, ['rev-parse', 'HEAD']), sh(dir, ['rev-parse', 'origin/main~1']));
+});
