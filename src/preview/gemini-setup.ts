@@ -23,9 +23,9 @@ import { previewConfig } from './config';
  *    via `--admin-policy` (tier 5, beats the default ask_user rules) because
  *    repo/workspace policies are non-functional upstream (gemini-cli #18186).
  *
- * The behavioral scope (content-only, no config/page edits) is carried by the
- * system prompt + the post-edit forbidden-path revert in chat.ts, same as the
- * Claude path.
+ * The only behavioral floor (secrets, lockfiles, CI) is the post-edit
+ * forbidden-path revert in chat.ts, same as the Claude path and the MCP
+ * connector. No scope limits beyond that.
  */
 
 export const GEMINI_HOME = join(config.workspaceDir, '.gemini-home');
@@ -62,7 +62,11 @@ interactive = false
  * only built-ins listed the model got "Tool replace_in_files not found"),
  * so our server's tools must be listed under this name.
  */
-export const GEMINI_MCP_TOOL_NAMES = ['mcp_pilot_replace_in_files'];
+export const GEMINI_MCP_TOOL_NAMES = [
+  'mcp_pilot_replace_in_files',
+  'mcp_pilot_list_changes',
+  'mcp_pilot_revert_files',
+];
 
 /** The only tools an edit session needs. Everything else is unlisted. */
 export const GEMINI_CORE_TOOLS = [
@@ -77,9 +81,11 @@ export const GEMINI_CORE_TOOLS = [
 
 /**
  * Agentic turns per run before the CLI stops (exit 53). A locate-and-edit
- * should finish in 2–5; this is the runaway guard, not a target.
+ * finishes in 2–5; a new page or a redesign needs far more (was 16 until
+ * 2026-12-05, when the chat got the same full control as MCP). This is the
+ * runaway guard, not a target.
  */
-export const GEMINI_MAX_TURNS = 16;
+export const GEMINI_MAX_TURNS = 60;
 
 /**
  * The CLI's `chat-base-3` alias forces thinkingLevel HIGH on every gemini-3

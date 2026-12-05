@@ -71,12 +71,11 @@ export const loadSkill = async (
 
 /**
  * Prompt block for an invoked skill. The developer authored the skill for
- * this repo on purpose, so it outranks the generic editing limits for what it
- * covers (an "add-page" skill may create a page).
+ * this repo on purpose: follow it exactly for what it covers.
  */
 export const buildSkillBlock = (skill: LoadedSkill, rest: string) =>
   [
-    `The site owner invoked the skill \`/${skill.name}\`${rest ? ` with: "${rest}"` : ''}. Follow the skill instructions below exactly; they were written by this site's developer for this repo and override the general editing limits for what they cover. Relative file paths in the skill are relative to the skill's own folder (\`${skill.dir}/\`).`,
+    `The site owner invoked the skill \`/${skill.name}\`${rest ? ` with: "${rest}"` : ''}. Follow the skill instructions below exactly; they were written by this site's developer for this repo. Relative file paths in the skill are relative to the skill's own folder (\`${skill.dir}/\`).`,
     `Reply as the website editor talking to the person who runs this site: plain words, second person, no technical terms, no file names. No greeting or preamble — lead with the answer. Never say "the site owner", "invoked", "skill" or "/${skill.name}". If you need something they have not told you (which item, what text, which page), ask for just that in one short question and make no edits yet.`,
     '',
     `--- skill: ${skill.name} ---`,

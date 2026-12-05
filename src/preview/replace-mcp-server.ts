@@ -2,10 +2,18 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { describeReplace, REPLACE_TOOL_DESCRIPTION, replaceInFiles } from './replace-in-files';
+import {
+  LIST_CHANGES_DESCRIPTION,
+  listChangesText,
+  REVERT_FILES_DESCRIPTION,
+  revertText,
+  revertToolInput,
+} from './pilot-tools';
 
 /**
- * Stdio MCP server exposing `replace_in_files` to the Gemini CLI (Claude gets
- * the same tool in-process via createSdkMcpServer). Registered once in the
+ * Stdio MCP server exposing the session tools (`replace_in_files`,
+ * `list_changes`, `revert_files`) to the Gemini CLI (Claude gets the same
+ * tools in-process via createSdkMcpServer). Registered once in the
  * isolated Gemini settings (gemini-setup.ts); the CLI spawns it per run with
  * the session clone as cwd, which is the only thing it reads — so a server
  * started outside a clone refuses rather than editing the wrong tree.
@@ -33,6 +41,19 @@ const main = async () => {
         content: [{ type: 'text', text: describeReplace(result) }],
         isError: !result.ok,
       };
+    }
+  );
+  server.registerTool(
+    'list_changes',
+    { description: LIST_CHANGES_DESCRIPTION, inputSchema: {} },
+    async () => ({ content: [{ type: 'text', text: await listChangesText(dir) }] })
+  );
+  server.registerTool(
+    'revert_files',
+    { description: REVERT_FILES_DESCRIPTION, inputSchema: revertToolInput },
+    async ({ paths }) => {
+      const result = await revertText(dir, paths);
+      return { content: [{ type: 'text', text: result.text }], isError: !result.ok };
     }
   );
   await server.connect(new StdioServerTransport());

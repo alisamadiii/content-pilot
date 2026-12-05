@@ -70,6 +70,29 @@ test('buildRepoContext falls back to CLAUDE.md and omits the notes block when ne
   assert.equal((await buildRepoContext(dir)).agentNotes, 'Only claude notes');
 });
 
+// 2026-12-05: AGENTS.md is the AI's picture of the project, so it is inlined
+// whole (the old 6k cap cut real notes short); the heading only sends the
+// model to the file when the 40k runaway guard trips.
+test('AGENTS.md is inlined in full up to 40k chars; beyond that the heading says to read the file (2026-12-05)', async () => {
+  const { MAX_AGENT_NOTES_CHARS } = await import('./repo-context');
+  assert.equal(MAX_AGENT_NOTES_CHARS, 40_000);
+  const dir = await mkdtemp(join(tmpdir(), 'cp-repo-'));
+  await writeFile(join(dir, 'package.json'), '{}');
+  const long = `# Notes\n${'- rule line that used to fall past the 6k cap\n'.repeat(300)}`;
+  assert.ok(long.length > 6_000 && long.length < MAX_AGENT_NOTES_CHARS);
+  await writeFile(join(dir, 'AGENTS.md'), long);
+  const full = await buildRepoContext(dir);
+  assert.equal(full.agentNotes, long.trim());
+  assert.match(full.text, /included in full; no need to read that file/);
+  assert.doesNotMatch(full.text, /truncated/);
+  assert.match(full.text, /This is what the site is about and how it is built: follow it/);
+
+  await writeFile(join(dir, 'AGENTS.md'), 'x'.repeat(MAX_AGENT_NOTES_CHARS + 10));
+  const capped = await buildRepoContext(dir);
+  assert.ok(capped.agentNotes.endsWith('…(truncated)'));
+  assert.match(capped.text, /first 40000 characters of the repo's AGENTS\.md; read AGENTS\.md once at the start of the session/);
+});
+
 // DELIBERATE CHANGE (root-only sites): app-folder override removed; the
 // subfolder-prefix case went with it.
 

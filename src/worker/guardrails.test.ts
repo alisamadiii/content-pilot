@@ -86,10 +86,10 @@ test('result preserves input order and only the offending paths', () => {
   assert.deepEqual(findSessionForbiddenPaths([]), []);
 });
 
-test('session prompt carries the two forbidden actions and the no-image-read rule', () => {
-  assert.match(SESSION_PROMPT, /FORBIDDEN — exactly two things/);
-  assert.match(SESSION_PROMPT, /Redesigning an entire page/);
-  assert.match(SESSION_PROMPT, /Creating or deleting pages or routes/);
+// DELIBERATELY TRIMMED 2026-12-05: the "two forbidden actions" assertions
+// went with the scope limits (see the full-control test below); the
+// no-image-read and strict-JSON rules stay.
+test('session prompt carries the no-image-read rule and strict JSON', () => {
   assert.match(SESSION_PROMPT, /Never open, read, or view image files/);
   assert.match(SESSION_PROMPT, /strictly valid JSON/);
 });
@@ -106,52 +106,74 @@ test('session prompt tells replies to drop greetings and preamble (2026-10-19)',
   assert.match(SESSION_PROMPT, /No greeting, no "Welcome"/);
 });
 
-test('session prompt forbids guessing between several matching elements (2026-10-18)', async () => {
+// DELIBERATELY REPLACED 2026-12-05: 'session prompt forbids guessing between
+// several matching elements (2026-10-18)'. The make-NO-edits-and-list-
+// candidates rule is gone with the scope limits; the model asks in one line
+// only when several elements clearly match, otherwise it acts.
+test('session prompt: ambiguous singular request → one-line question, else act (2026-12-05)', async () => {
   const { SESSION_PROMPT } = await import('./guardrails');
-  assert.match(SESSION_PROMPT, /Never guess the target/);
-  assert.match(SESSION_PROMPT, /lists the candidates by their current text/);
-  assert.match(SESSION_PROMPT, /Never change several elements to satisfy a singular request/);
-  assert.match(SESSION_PROMPT, /not a request to edit that page/);
+  assert.match(SESSION_PROMPT, /clearly matches several elements on the page, ask which one in one short line/);
+  assert.doesNotMatch(SESSION_PROMPT, /Never guess the target/);
+  assert.doesNotMatch(SESSION_PROMPT, /make NO edits/);
 });
 
-test('session prompt: payment/login/checkout forms are never faked (round 3 #18b)', async () => {
+// DELIBERATELY REMOVED 2026-12-05:
+// - 'session prompt: payment/login/checkout forms are never faked (round 3 #18b)'
+// - 'session prompt: AI cannot see images, so it defers photo reframing to an
+//   edited upload (2026-10-18)'
+// Both were scope limits on the chat; MCP never had them and the chat now
+// runs the same logic. The no-image-read rule itself is still asserted above.
+test('session prompt no longer carries the payments or photo-reframe refusals (2026-12-05)', async () => {
   const { SESSION_PROMPT } = await import('./guardrails');
-  assert.match(SESSION_PROMPT, /Payments, donations, logins, sign-ups, checkout: you cannot wire these up/);
-  assert.match(SESSION_PROMPT, /Never add a form that only looks like it works/);
+  assert.doesNotMatch(SESSION_PROMPT, /you cannot wire these up/);
+  assert.doesNotMatch(SESSION_PROMPT, /reposition, recenter, zoom, crop/);
 });
 
-test('session prompt: AI cannot see images, so it defers photo reframing to an edited upload (2026-10-18)', async () => {
-  const { SESSION_PROMPT } = await import('./guardrails');
-  assert.match(SESSION_PROMPT, /cannot see any image/);
-  assert.match(SESSION_PROMPT, /reposition, recenter, zoom, crop/);
-  assert.match(SESSION_PROMPT, /upload the edited version to replace the current one/);
-  assert.match(SESSION_PROMPT, /changing an element's or image's SIZE/);
-});
-
-test('session prompt: missing field/capability — judge, do it when simple, defer when tricky (2026-10-18)', async () => {
-  const { SESSION_PROMPT } = await import('./guardrails');
-  assert.match(SESSION_PROMPT, /If it is small and you can do it correctly and safely/);
-  assert.match(SESSION_PROMPT, /tricky or site-wide logic you can't be sure about/);
-  assert.match(SESSION_PROMPT, /do NOT invent a JSON field that nothing uses/);
-  assert.match(SESSION_PROMPT, /needs their developer to set it up once/);
-});
-
-// The 'sessionPromptFor: Pro drops the page limits' test was removed with the
-// tiers (2026-12-01): the hub chat always runs the limited prompt.
-test('hub chat prompt is always limited and points to MCP for pages/redesigns (2026-12-01)', async () => {
+// DELIBERATELY REMOVED 2026-12-05: 'session prompt: missing field/capability —
+// judge, do it when simple, defer when tricky (2026-10-18)'. The "needs their
+// developer" deferral went with the scope limits: the chat has full control.
+// DELIBERATELY REPLACED 2026-12-05: 'hub chat prompt is always limited and
+// points to MCP for pages/redesigns (2026-12-01)'. One logic for chat and MCP.
+test('hub chat prompt grants full control: no forbidden scope, no MCP refusal (2026-12-05)', async () => {
   const guardrails = (await import('./guardrails')) as Record<string, unknown>;
   assert.equal(guardrails.sessionPromptFor, undefined);
   const prompt = guardrails.SESSION_PROMPT as string;
-  assert.match(prompt, /Creating or deleting pages or routes/);
-  assert.match(prompt, /Claude or ChatGPT connected from the MCP Servers page/);
+  assert.match(prompt, /full control of the site: new pages, redesigns/);
+  assert.doesNotMatch(prompt, /FORBIDDEN/);
+  assert.doesNotMatch(prompt, /Creating or deleting pages or routes/);
+  assert.doesNotMatch(prompt, /MCP Servers page/);
+  assert.doesNotMatch(prompt, /needs their developer/);
+  assert.doesNotMatch(prompt, /Do not open package\.json, config files, README, AGENTS\.md/);
   assert.doesNotMatch(prompt, /ALSO ALLOWED on this plan/);
   assert.doesNotMatch(prompt, /Pro plan/);
 });
 
-// Was 'on both tiers' until the tiers were removed (2026-12-01).
+test('session prompt keeps the denylist mirror: secrets, package.json, lockfiles, .github (2026-12-05)', async () => {
+  const { SESSION_PROMPT: prompt } = await import('./guardrails');
+  assert.match(prompt, /Never touch \.env files/);
+  assert.match(prompt, /never edit package\.json, lockfiles, CI workflows, or anything in \.github\//);
+  assert.match(prompt, /cannot install dependencies or run commands/);
+});
+
+test('session prompt tells the model to undo with revert_files, never from memory (2026-12-05)', async () => {
+  const { SESSION_PROMPT: prompt } = await import('./guardrails');
+  assert.match(prompt, /call revert_files with the file paths/);
+  assert.match(prompt, /list_changes shows what changed/);
+  assert.match(prompt, /Never reconstruct old text from memory/);
+});
+
+test('session prompt points at the inlined AGENTS.md as the description of the site (2026-12-05)', async () => {
+  const { SESSION_PROMPT: prompt } = await import('./guardrails');
+  assert.match(prompt, /developer notes below \(the repo's AGENTS\.md\) describe what this site is about/);
+});
+
+// Was 'on both tiers' until the tiers were removed (2026-12-01); the "ask
+// first when adding a section / restructuring / >3 files" clause was
+// DELIBERATELY dropped 2026-12-05 with the scope limits.
 test('session prompt carries the MCP-style working rules (2026-11-30)', async () => {
   const { SESSION_PROMPT: prompt } = await import('./guardrails');
-  assert.ok(prompt.includes('How to work: small, unambiguous changes'));
+  assert.ok(prompt.includes('How to work: do the work, then reply'));
   assert.ok(prompt.includes('never re-read a file to check your own edit'));
-  assert.ok(prompt.includes('If one candidate clearly matches'));
+  assert.ok(prompt.includes('otherwise pick the obvious one and go'));
+  assert.ok(!prompt.includes('touch more than ~3 files'));
 });

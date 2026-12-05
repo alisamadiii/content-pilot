@@ -72,11 +72,14 @@ test('loadSkill reads SKILL.md without frontmatter from the repo root', async ()
   assert.equal(await loadSkill(dir, '../etc'), null);
 });
 
-test('buildSkillBlock wraps the body with the invocation and precedence note', () => {
+// 2026-12-05: the "override the general editing limits" precedence note went
+// with the limits themselves; the skill is still followed exactly.
+test('buildSkillBlock wraps the body with the invocation and follow-exactly note', () => {
   const skill = { name: 'add-page', body: 'Do X.', dir: '.gemini/skills/add-page' };
   const block = buildSkillBlock(skill, 'Careers');
   assert.match(block, /invoked the skill `\/add-page` with: "Careers"/);
-  assert.match(block, /override the general editing limits/);
+  assert.match(block, /Follow the skill instructions below exactly; they were written by this site's developer for this repo\./);
+  assert.doesNotMatch(block, /editing limits/);
   assert.match(block, /relative to the skill's own folder \(`\.gemini\/skills\/add-page\/`\)/);
   assert.match(block, /--- skill: add-page ---\nDo X\.\n--- end of skill ---/);
   // 2026-10-19: wording tightened to drop "friendly"/greeting (terse replies).

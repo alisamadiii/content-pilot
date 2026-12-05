@@ -11,14 +11,27 @@ import type { ClaudeUsage } from './usage';
 import { previewConfig } from './config';
 import { describeReplace, REPLACE_TOOL_DESCRIPTION, replaceInFiles } from './replace-in-files';
 import { replaceToolInput } from './replace-mcp-server';
+import {
+  LIST_CHANGES_DESCRIPTION,
+  listChangesText,
+  REVERT_FILES_DESCRIPTION,
+  revertText,
+  revertToolInput,
+} from './pilot-tools';
 
 /** Tool names as the SDK exposes them (`mcp__<server>__<tool>`). */
 export const REPLACE_TOOL_NAME = 'mcp__pilot__replace_in_files';
+export const PILOT_TOOL_NAMES = [
+  REPLACE_TOOL_NAME,
+  'mcp__pilot__list_changes',
+  'mcp__pilot__revert_files',
+];
 
 /**
- * In-process MCP server with the one custom tool an edit session needs:
- * bulk literal replace, so a brand-value swap is one call instead of a
- * Read+Edit per file. Bound to the session clone.
+ * In-process MCP server with the session tools the chat shares with the MCP
+ * connector: bulk literal replace (a brand-value swap is one call instead of
+ * a Read+Edit per file), what changed, and revert to the live site. Bound to
+ * the session clone.
  */
 export const pilotTools = (cwd: string) =>
   createSdkMcpServer({
@@ -31,6 +44,13 @@ export const pilotTools = (cwd: string) =>
           content: [{ type: 'text', text: describeReplace(result) }],
           isError: !result.ok,
         };
+      }),
+      tool('list_changes', LIST_CHANGES_DESCRIPTION, {}, async () => ({
+        content: [{ type: 'text', text: await listChangesText(cwd) }],
+      })),
+      tool('revert_files', REVERT_FILES_DESCRIPTION, revertToolInput, async ({ paths }) => {
+        const result = await revertText(cwd, paths);
+        return { content: [{ type: 'text', text: result.text }], isError: !result.ok };
       }),
     ],
   });
@@ -89,7 +109,7 @@ export const runSessionClaude = async (params: {
   signal?: AbortSignal;
   /** Gemini-only (its replacement system prompt file); ignored here. */
   systemPromptPath?: string;
-  /** The hub chat's editing rules (worker/guardrails SESSION_PROMPT). */
+  /** The hub chat's system prompt (worker/guardrails SESSION_PROMPT). */
   sessionPrompt?: string;
 }): Promise<SessionClaudeRun> => {
   let resultText = '';
@@ -127,7 +147,7 @@ export const runSessionClaude = async (params: {
         ? { thinking: { type: 'enabled' as const, budgetTokens: previewConfig.claudeThinkingTokens } }
         : {}),
       systemPrompt: { type: 'preset', preset: 'claude_code', append: params.sessionPrompt ?? SESSION_PROMPT },
-      allowedTools: ['Read', 'Edit', 'Write', 'Glob', 'Grep', REPLACE_TOOL_NAME],
+      allowedTools: ['Read', 'Edit', 'Write', 'Glob', 'Grep', ...PILOT_TOOL_NAMES],
       mcpServers: { pilot: pilotTools(params.cwd) },
       // Hard backstop: acceptEdits only auto-approves edits; anything that
       // could reach outside the working tree is removed from context entirely.

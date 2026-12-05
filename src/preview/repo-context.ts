@@ -29,19 +29,22 @@ export type RepoContext = {
 };
 
 /**
- * Developer-authored repo rules. AGENTS.md wins over CLAUDE.md (same content
- * in practice), read from the repo root. Inlined once into the system prompt
- * so the model never spends a tool call re-reading it per message. Capped:
- * these files are rules, not manuals.
+ * Developer-authored repo notes. AGENTS.md wins over CLAUDE.md (same content
+ * in practice), read from the repo root. Inlined whole into the system prompt
+ * (chat) and the MCP overview, so on its first turn the model already knows
+ * what the site is and how it is built without a tool call. The cap is a
+ * runaway guard only (was 6k until 2026-12-05, which cut real notes short);
+ * when it trips, the heading tells the model to read the file for the rest.
  */
-export const MAX_AGENT_NOTES_CHARS = 6_000;
+export const MAX_AGENT_NOTES_CHARS = 40_000;
+const TRUNCATED_MARK = '\n…(truncated)';
 const readAgentNotes = async (dir: string): Promise<string> => {
   for (const name of ['AGENTS.md', 'CLAUDE.md']) {
     try {
       const raw = (await readFile(join(dir, name), 'utf8')).trim();
       if (!raw) continue;
       return raw.length > MAX_AGENT_NOTES_CHARS
-        ? `${raw.slice(0, MAX_AGENT_NOTES_CHARS)}\n…(truncated)`
+        ? `${raw.slice(0, MAX_AGENT_NOTES_CHARS)}${TRUNCATED_MARK}`
         : raw;
     } catch {
       // next candidate
@@ -300,10 +303,13 @@ const renderText = (ctx: Omit<RepoContext, 'text'>) => {
     );
   }
   if (ctx.agentNotes) {
+    const truncated = ctx.agentNotes.endsWith(TRUNCATED_MARK);
     lines.push(
       '',
-      "# Developer notes for this site (from the repo's AGENTS.md — already included here, never read that file, CLAUDE.md or README again)",
-      'Follow these where they concern content, data files and conventions; ignore anything about running commands, dev servers, builds or installing packages.',
+      truncated
+        ? `# Developer notes for this site (first ${MAX_AGENT_NOTES_CHARS} characters of the repo's AGENTS.md; read AGENTS.md once at the start of the session for the rest)`
+        : "# Developer notes for this site (the repo's AGENTS.md, included in full; no need to read that file, CLAUDE.md or README again)",
+      'This is what the site is about and how it is built: follow it. Ignore only instructions about running commands, dev servers, builds or installing packages (you have no shell).',
       '',
       ctx.agentNotes
     );

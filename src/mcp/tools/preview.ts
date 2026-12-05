@@ -9,8 +9,8 @@ import { closeSession } from '@/lib/close-session';
 import { createOrJoinSession } from '@/lib/session-service';
 import { hasInFlightMessage } from '@/lib/session-inflight';
 import { previewConfig, previewUrlFor } from '@/preview/config';
-import { listSessionChanges } from '@/preview/restore-files';
-import { git, repoDir } from '@/worker/git';
+import { listSessionChanges, sessionCommits, type PreviewCommit } from '@/preview/restore-files';
+import { repoDir } from '@/worker/git';
 import { type McpAuthContext, projectFromGrant } from '../auth-context';
 import { loadSessionForMcp, touchActivity } from '../session-access';
 import { appOnlyMeta, uiToolMeta } from './meta';
@@ -20,23 +20,7 @@ import { fail, ok, sessionIdSchema, short } from './shared';
 
 const LIVE = new Set<string>(PREVIEW_SESSION_LIVE_STATUSES);
 
-export type PreviewCommit = { sha: string; message: string; at: string };
-
-/** Last commits on the session branch since production (what publish would ship). */
-export const sessionCommits = async (dir: string, base: string, limit = 20): Promise<PreviewCommit[]> => {
-  try {
-    const raw = await git(dir, ['log', `--max-count=${limit}`, '--format=%H%x1f%s%x1f%cI', `${base}..HEAD`]);
-    return raw
-      .split('\n')
-      .filter(Boolean)
-      .map((line) => {
-        const [sha, message, at] = line.split('\x1f');
-        return { sha, message, at };
-      });
-  } catch {
-    return [];
-  }
-};
+export { sessionCommits, type PreviewCommit };
 
 export const previewStatusPayload = async (
   ctx: McpAuthContext,

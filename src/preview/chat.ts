@@ -30,21 +30,16 @@ import { emitEvent, emitEvents } from './events';
 import { writeGeminiSystemPrompt } from './gemini-system-prompt';
 import { RECAP_MAX_MESSAGES, type RecapMode, renderRecap, sanitizeForClient } from './recap';
 import { buildRepoContext } from './repo-context';
-import { looksLikeUndo, UNDO_REPLY } from './undo-guard';
-import { claimsChange, HONESTY_REPAIR_PROMPT } from './honesty';
-import { findAmbiguity } from './ambiguity';
 import {
   refersToEarlierItem,
   refersToPrevious,
   withPreviousRequest,
   withRecentRequests,
 } from './same-as-before';
-import { isVagueStylingRequest, VAGUE_REPLY } from './vague-guard';
 import {
   isQuotaError,
   QUOTA_MESSAGE,
 } from './provider-errors';
-import { isFramingOnlyDiff, REFRAME_REPLY } from './reframe-revert';
 import {
   collectionHints,
   duplicateNote,
@@ -268,22 +263,6 @@ const processMessage = async (row: MessageRow) => {
     return;
   }
 
-  // Undo / revert is manual (header Changes dialog → Revert per file): the
-  // AI never reconstructs old content from memory. Fixed reply, no agent run,
-  // no tokens. Skill invocations are exempt — the skill defines their scope.
-  // Vague styling wish ("make it pop"): one specific question, no run.
-  if (!parseSkillInvocation(row.content) && isVagueStylingRequest(row.content)) {
-    await finishMessage(row, { status: 'done' }, VAGUE_REPLY);
-    log(`session ${row.sessionId}: message #${row.id} answered by the vague-request guard`);
-    return;
-  }
-
-  if (!parseSkillInvocation(row.content) && looksLikeUndo(row.content)) {
-    await finishMessage(row, { status: 'done' }, UNDO_REPLY);
-    log(`session ${row.sessionId}: message #${row.id} answered by the undo guard`);
-    return;
-  }
-
   await db
     .update(previewMessage)
     .set({ status: 'running', startedAt: new Date() })
@@ -377,17 +356,6 @@ const processMessage = async (row: MessageRow) => {
             hasAttachments: attachments.length > 0,
           });
     const pinnedFile = pinned?.text ?? '';
-    // "Change the button text" with several buttons on the page: ask which,
-    // never guess (see ./ambiguity). Clicked elements, uploads and skills
-    // carry their own target and skip this.
-    if (pinned && !pinned.picked && !skillBlock && !attachments.length) {
-      const question = findAmbiguity(row.content, pinned.files);
-      if (question) {
-        await finishMessage(row, { status: 'done' }, question);
-        log(`session ${row.sessionId}: message #${row.id} ambiguous target — asked instead of guessing`);
-        return;
-      }
-    }
     // Images the owner attached: the server picks a destination, copies the
     // bytes into the clone now and tells the agent the URL; the agent only
     // adds the reference (see ./attachments).
@@ -538,48 +506,6 @@ const processMessage = async (row: MessageRow) => {
     }
 
     let changed = await changedFiles(session.dir);
-    // Reply claims a change, tree says otherwise → one forced repair run:
-    // make the edit or answer honestly. Never ship "I've re-added it" over an
-    // untouched file (see ./honesty).
-    if (!changed.length && claimsChange(resultText)) {
-      log(
-        `session ${row.sessionId}: message #${row.id} claimed a change with no file modified — honesty repair`
-      );
-      const honestPrompt = `${HONESTY_REPAIR_PROMPT}\n\nThe owner's request was: "${request}"`;
-      const honest = await runAgent({
-        cwd: session.dir,
-        prompt:
-          provider === 'gemini' && preamble
-            ? `${preamble}\n\n---\n\n${honestPrompt}`
-            : honestPrompt,
-        claudeSessionId,
-        signal: cancelController.signal,
-        systemPromptPath,
-        sessionPrompt: agentPrompt,
-        onEvent,
-      });
-      usage = addUsage(usage, honest.usage, !costIsCumulative);
-      if (honest.gotResult && honest.claudeSessionId) {
-        claudeSessionId = honest.claudeSessionId;
-      }
-      if (cancelController.signal.aborted) {
-        await discardChanges(session.dir);
-        await finishMessage(
-          row,
-          {
-            status: 'failed',
-            error:
-              "You paused this request, so nothing was applied. Send a new request whenever you're ready.",
-          },
-          null
-        );
-        return;
-      }
-      if (!honest.timedOut && honest.exitCode === 0 && honest.resultText) {
-        resultText = honest.resultText;
-      }
-      changed = await changedFiles(session.dir);
-    }
     const rejectForbidden = async (forbidden: string[]) => {
       log(`session ${row.sessionId}: denylist hit — ${forbidden.join(', ')}`);
       await persistClaudeSessionId();
@@ -594,29 +520,6 @@ const processMessage = async (row: MessageRow) => {
     if (forbidden.length) {
       await rejectForbidden(forbidden);
       return;
-    }
-
-    // Blind photo reframing: if the only thing the agent changed is an image's
-    // object-position/object-fit (which it can't see, so can't verify), revert
-    // it and tell the owner to upload an edited replacement. Guarantees the
-    // prompt rule even when the model ignores it; a real edit touches other
-    // lines, so legitimate work is never reverted. (See ./reframe-revert.)
-    if (changed.length) {
-      const diff = await git(session.dir, ['diff', 'HEAD']).catch(() => '');
-      if (isFramingOnlyDiff(diff)) {
-        await persistClaudeSessionId();
-        await discardChanges(session.dir);
-        await finishMessage(
-          row,
-          { status: 'done', ...usage },
-          REFRAME_REPLY,
-          costIsCumulative
-        );
-        log(
-          `session ${row.sessionId}: message #${row.id} reverted a blind photo reframe`
-        );
-        return;
-      }
     }
 
     // Verify the change didn't break the preview (invalid JSON, page 500s)

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { denyImageReads, IMAGE_PATH } from './run-session-claude';
+import { denyImageReads, IMAGE_PATH, PILOT_TOOL_NAMES, REPLACE_TOOL_NAME } from './run-session-claude';
 
 const call = (tool_input: unknown) =>
   denyImageReads(
@@ -31,4 +31,11 @@ test('IMAGE_PATH mirrors the Gemini policy: raster formats only, svg is not bloc
   assert.ok(IMAGE_PATH.test('a.webp'));
   assert.ok(!IMAGE_PATH.test('a.svg'));
   assert.ok(!IMAGE_PATH.test('a.heic'));
+});
+
+// 2026-12-05: the chat gets the MCP connector's session tools (undo for real
+// instead of a canned "use the Changes button" reply).
+test('chat allowlist names replace_in_files, list_changes and revert_files under the SDK mcp__pilot__ prefix (2026-12-05)', () => {
+  assert.deepEqual(PILOT_TOOL_NAMES, [REPLACE_TOOL_NAME, 'mcp__pilot__list_changes', 'mcp__pilot__revert_files']);
+  assert.equal(REPLACE_TOOL_NAME, 'mcp__pilot__replace_in_files');
 });

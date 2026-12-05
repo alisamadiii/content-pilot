@@ -5,11 +5,11 @@ import { baseRef, git } from '../worker/git';
 import { parseNameStatus } from './file-diff';
 
 /**
- * Manual revert for the hub's Changes dialog (the "Revert" button on a file).
- * Puts the given files/folders back to their production state in the
- * session clone — edited files restored, added files removed, deleted files
- * brought back. Never exposed to the AI: the owner clicks it, the revert
- * route commits it.
+ * Revert for the hub's Changes dialog (the "Revert" button on a file) and for
+ * the AI's `revert_files` tool (MCP connector and hub chat alike). Puts the
+ * given files/folders back to their production state in the session clone:
+ * edited files restored, added files removed, deleted files brought back. The
+ * caller commits (the revert route, the MCP write cycle, or the chat turn).
  *
  * Production = `merge-base origin/<default> HEAD`, the same base the Changes
  * dialog diffs against, so "revert" and "what changed" agree. Forbidden paths
@@ -144,4 +144,22 @@ export const restoreFiles = async (params: {
     await git(params.dir, ['checkout', base, '--', ...toCheckout]);
   }
   return { ok: true, base, restored: toCheckout, removed: toRemove, skipped };
+};
+
+export type PreviewCommit = { sha: string; message: string; at: string };
+
+/** Last commits on the session branch since production (what publish would ship). */
+export const sessionCommits = async (dir: string, base: string, limit = 20): Promise<PreviewCommit[]> => {
+  try {
+    const raw = await git(dir, ['log', `--max-count=${limit}`, '--format=%H%x1f%s%x1f%cI', `${base}..HEAD`]);
+    return raw
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => {
+        const [sha, message, at] = line.split('\x1f');
+        return { sha, message, at };
+      });
+  } catch {
+    return [];
+  }
 };
