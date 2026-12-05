@@ -58,8 +58,9 @@ const originOf = (value: string | undefined): string | null => {
 /**
  * Who may embed a preview in an iframe (CSP frame-ancestors on every proxied
  * HTML page): the preview itself, the Client Hub canvas, and the MCP App
- * sandboxes of Claude (hash-based host derived from the MCP server URL) and
- * ChatGPT. PREVIEW_FRAME_ANCESTORS overrides the whole list (space separated).
+ * sandboxes of Claude (hash-based host derived from the MCP server URL),
+ * ChatGPT and Gemini (`scf.usercontent.goog`, Google's MCP Apps sandbox).
+ * PREVIEW_FRAME_ANCESTORS overrides the whole list (space separated).
  */
 export const previewFrameAncestors = (
   env: Record<string, string | undefined> = process.env
@@ -79,5 +80,8 @@ export const previewFrameAncestors = (
   out.add('https://claude.ai');
   out.add('https://chatgpt.com');
   out.add('https://*.oaiusercontent.com');
+  out.add('https://gemini.google.com');
+  out.add('https://scf.usercontent.goog');
+  out.add('https://*.scf.usercontent.goog');
   return [...out];
 };

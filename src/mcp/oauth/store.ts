@@ -294,11 +294,13 @@ export interface IssuedTokens {
 export const issueTokens = async (
   grantId: number,
   scope: string | null,
-  familyId: string = randomBytes(16).toString('hex')
+  familyId: string = randomBytes(16).toString('hex'),
+  /** Hand back this live refresh token instead of minting one (persistent refresh, see rotateRefreshToken). */
+  keepRefresh?: string
 ): Promise<IssuedTokens> => {
   const access = randomToken('mcp_at_');
-  const refresh = randomToken('mcp_rt_');
-  await db.insert(mcpOauthToken).values([
+  const refresh = keepRefresh ?? randomToken('mcp_rt_');
+  const rows: (typeof mcpOauthToken.$inferInsert)[] = [
     {
       tokenHash: hashToken(access),
       kind: 'access',
@@ -306,14 +308,17 @@ export const issueTokens = async (
       familyId,
       expiresAt: seconds(mcpConfig.accessTokenTtlSec),
     },
-    {
+  ];
+  if (!keepRefresh) {
+    rows.push({
       tokenHash: hashToken(refresh),
       kind: 'refresh',
       grantId,
       familyId,
       expiresAt: seconds(mcpConfig.refreshTokenTtlSec),
-    },
-  ]);
+    });
+  }
+  await db.insert(mcpOauthToken).values(rows);
   return {
     access_token: access,
     token_type: 'Bearer',
@@ -338,8 +343,15 @@ export type RefreshOutcome =
  * Rotating refresh: the presented token is spent and a new pair is issued in
  * the same family. Presenting a spent token again is treated as theft — the
  * whole family (including the live pair) is revoked.
+ *
+ * `rotate: false` (Gemini: Google requires the refresh token to stay the same
+ * for "persistent linking") issues a new access token only; the refresh token
+ * stays live and its expiry slides forward on every use.
  */
-export const rotateRefreshToken = async (refresh: string): Promise<RefreshOutcome> => {
+export const rotateRefreshToken = async (
+  refresh: string,
+  { rotate = true }: { rotate?: boolean } = {}
+): Promise<RefreshOutcome> => {
   if (!refresh || refresh.length > 200) return { ok: false, reason: 'unknown' };
   const [row] = await db
     .select({ token: mcpOauthToken, grant: mcpOauthGrant })
@@ -356,6 +368,14 @@ export const rotateRefreshToken = async (refresh: string): Promise<RefreshOutcom
     return { ok: false, reason: 'reused' };
   }
   if (token.expiresAt.getTime() <= Date.now()) return { ok: false, reason: 'expired' };
+  if (!rotate) {
+    await db
+      .update(mcpOauthToken)
+      .set({ lastUsedAt: new Date(), expiresAt: seconds(mcpConfig.refreshTokenTtlSec) })
+      .where(eq(mcpOauthToken.tokenHash, token.tokenHash));
+    const tokens = await issueTokens(grant.id, grant.scope, token.familyId, refresh);
+    return { ok: true, tokens, clientId: grant.clientId };
+  }
   // Spend it first so a concurrent replay sees rotatedAt and triggers revocation.
   const [spent] = await db
     .update(mcpOauthToken)

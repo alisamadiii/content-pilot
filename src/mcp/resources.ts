@@ -19,11 +19,21 @@ import { APP_MIME, APP_RESOURCE_URI, previewFrameDomain } from './tools/meta';
  * Frame domains: Claude documents wildcard origins; ChatGPT documents exact
  * origins only, so ChatGPT gets none until MCP_CHATGPT_FRAME_DOMAINS opts in
  * (the panel falls back to the "open preview" card).
+ *
+ * Gemini: treated like any other host (public origin as domain, wildcard
+ * preview origin) until a live connect shows whether its sandbox
+ * (`scf.usercontent.goog`) renders MCP Apps for custom connectors at all.
  */
-export type HostKind = 'claude' | 'chatgpt' | 'other';
+export type HostKind = 'claude' | 'chatgpt' | 'gemini' | 'other';
 
 export const hostKind = (clientName: string): HostKind =>
-  /claude|anthropic/i.test(clientName) ? 'claude' : /chatgpt|openai/i.test(clientName) ? 'chatgpt' : 'other';
+  /claude|anthropic/i.test(clientName)
+    ? 'claude'
+    : /chatgpt|openai/i.test(clientName)
+      ? 'chatgpt'
+      : /gemini|google/i.test(clientName)
+        ? 'gemini'
+        : 'other';
 
 const chatgptFrameDomains = () => {
   const raw = process.env.MCP_CHATGPT_FRAME_DOMAINS?.trim();

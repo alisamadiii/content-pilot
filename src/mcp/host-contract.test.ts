@@ -128,3 +128,17 @@ test('the app resource stays small enough for every host (ChatGPT choked on 520 
   const { read } = await readAppResource('ChatGPT');
   assert.ok((read.text ?? '').length < 64_000, `app html is ${read.text?.length} chars`);
 });
+
+test('hostKind recognises Gemini client names', async () => {
+  const { hostKind } = await mods();
+  for (const name of ['Gemini', 'gemini', 'Google Gemini', 'google']) assert.equal(hostKind(name), 'gemini');
+  // Still the first two: Gemini matching must not steal their names.
+  assert.equal(hostKind('Claude'), 'claude');
+  assert.equal(hostKind('ChatGPT'), 'chatgpt');
+});
+
+test('Gemini gets the public origin as ui.domain and the wildcard preview origin in frameDomains', async () => {
+  const { read } = await readAppResource('Gemini');
+  assert.equal(read._meta?.ui.domain, 'https://pilot.example.com');
+  assert.deepEqual(read._meta?.ui.csp.frameDomains, ['https://*.preview.example.dev']);
+});

@@ -1,8 +1,13 @@
 /**
  * Which OAuth redirect URIs a client may register. The connector is meant for
- * Claude.ai / ChatGPT (plus Claude Code and the MCP Inspector on loopback),
- * so anything else is refused at registration — an open DCR endpoint that
- * accepted arbitrary redirects would hand codes to whoever asks.
+ * Claude.ai / ChatGPT / Gemini (plus Claude Code and the MCP Inspector on
+ * loopback), so anything else is refused at registration — an open DCR
+ * endpoint that accepted arbitrary redirects would hand codes to whoever asks.
+ *
+ * Gemini's redirect is per user and per server host
+ * (`https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-<id>-<host>`);
+ * Google asks servers to allow the `/r/` and `/a/` paths on its prod, sandbox
+ * and test redirect hosts.
  *
  * Extra entries via MCP_EXTRA_REDIRECT_URIS (whitespace/comma separated;
  * a trailing `*` makes a prefix match).
@@ -11,7 +16,12 @@ const EXACT = new Set([
   'https://claude.ai/api/mcp/auth_callback',
   'https://chatgpt.com/connector_platform_oauth_redirect',
 ]);
-const PREFIXES = ['https://chatgpt.com/connector/oauth/'];
+const GEMINI_REDIRECT_HOST = /^oauth-redirect(-sandbox|-test)?\.googleusercontent\.com$/;
+const GEMINI_PREFIXES = ['oauth-redirect', 'oauth-redirect-sandbox', 'oauth-redirect-test'].flatMap((host) => [
+  `https://${host}.googleusercontent.com/r/`,
+  `https://${host}.googleusercontent.com/a/`,
+]);
+const PREFIXES = ['https://chatgpt.com/connector/oauth/', ...GEMINI_PREFIXES];
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 const extraRules = (raw: string | undefined) =>
@@ -34,6 +44,25 @@ export const parseRedirectUri = (value: unknown): URL | null => {
 /** RFC 8252 loopback redirect (Claude Code, MCP Inspector): http on localhost, any port/path. */
 export const isLoopbackRedirect = (url: URL) =>
   url.protocol === 'http:' && LOOPBACK_HOSTS.has(url.hostname);
+
+/** Registered by the Gemini app (Google's OAuth redirect hosts). */
+export const isGeminiRedirect = (value: unknown): boolean => {
+  const url = parseRedirectUri(value);
+  return url !== null && url.protocol === 'https:' && GEMINI_REDIRECT_HOST.test(url.hostname);
+};
+
+/**
+ * The name stored for a registering client. Google does not document the
+ * `client_name` the Gemini app sends, so a client registering only Google
+ * redirect URIs is shown as "Gemini" unless it already says so (the raw
+ * registration stays in the client's `metadata`).
+ */
+export const displayClientName = (name: string | undefined, redirectUris: string[]): string | undefined => {
+  if (redirectUris.length && redirectUris.every(isGeminiRedirect) && !/gemini|google/i.test(name ?? '')) {
+    return 'Gemini';
+  }
+  return name;
+};
 
 export const isAllowedRedirectUri = (
   value: unknown,

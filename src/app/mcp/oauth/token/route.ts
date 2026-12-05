@@ -4,6 +4,7 @@ import { mcpServerUrl } from '@/mcp/config';
 import { mcpCorsHeaders, preflight } from '@/mcp/cors';
 import { NO_STORE, oauthError } from '@/mcp/oauth/errors';
 import { verifyS256 } from '@/mcp/oauth/pkce';
+import { isGeminiRedirect } from '@/mcp/oauth/redirect-uri';
 import {
   consumeCode,
   getClient,
@@ -65,9 +66,10 @@ const secretMatches = (client: McpClient, secret: string | undefined) => {
 /**
  * OAuth 2.1 token endpoint: `authorization_code` (+ PKCE S256, single-use
  * codes bound to client/redirect_uri/resource) and `refresh_token` (rotating,
- * family revocation on reuse). Dead refresh tokens answer `invalid_grant`,
- * which is what makes Claude/ChatGPT prompt the user to reconnect instead of
- * retrying forever.
+ * family revocation on reuse; Gemini clients keep one persistent refresh
+ * token because Google requires it). Dead refresh tokens answer
+ * `invalid_grant`, which is what makes the hosts prompt the user to reconnect
+ * instead of retrying forever.
  */
 export const POST = async (request: Request) => {
   const origin = request.headers.get('origin');
@@ -124,7 +126,9 @@ export const POST = async (request: Request) => {
     if (!client.grantTypes.includes('refresh_token')) {
       return oauthError(400, 'unauthorized_client', 'This client may not use refresh_token.', headers);
     }
-    const outcome = await rotateRefreshToken(body.refresh_token ?? '');
+    const outcome = await rotateRefreshToken(body.refresh_token ?? '', {
+      rotate: !client.redirectUris.every(isGeminiRedirect),
+    });
     if (!outcome.ok || outcome.clientId !== client.id) {
       return oauthError(400, 'invalid_grant', 'The refresh token is invalid, expired, or revoked. Reconnect the connector.', headers);
     }

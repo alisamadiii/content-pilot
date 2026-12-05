@@ -2,7 +2,7 @@ import { randomBytes } from 'crypto';
 import { OAuthClientMetadataSchema } from '@modelcontextprotocol/sdk/shared/auth.js';
 import { mcpCorsHeaders, preflight } from '@/mcp/cors';
 import { NO_STORE, oauthError } from '@/mcp/oauth/errors';
-import { isAllowedRedirectUri } from '@/mcp/oauth/redirect-uri';
+import { displayClientName, isAllowedRedirectUri } from '@/mcp/oauth/redirect-uri';
 import { createClient } from '@/mcp/oauth/store';
 
 export const runtime = 'nodejs';
@@ -14,7 +14,7 @@ const AUTH_METHODS = new Set(['none', 'client_secret_post', 'client_secret_basic
 const GRANT_TYPES = new Set(['authorization_code', 'refresh_token']);
 
 // Registration is unauthenticated by design (RFC 7591 open registration, what
-// Claude/ChatGPT expect) — the redirect-URI allowlist is the real gate. A
+// Claude/ChatGPT/Gemini expect) — the redirect-URI allowlist is the real gate. A
 // small per-IP budget keeps a script from filling the table.
 const buckets = new Map<string, number[]>();
 const RATE_LIMIT = 20;
@@ -30,7 +30,7 @@ const rateLimited = (ip: string) => {
 
 /**
  * RFC 7591 dynamic client registration. Public clients (`none`) by default,
- * which is how both hosts register; a client asking for `client_secret_*`
+ * which is how the hosts register; a client asking for `client_secret_*`
  * gets a secret returned once (stored hashed).
  */
 export const POST = async (request: Request) => {
@@ -55,7 +55,7 @@ export const POST = async (request: Request) => {
     return oauthError(
       400,
       'invalid_redirect_uri',
-      `redirect_uri not allowed: ${rejected}. This connector accepts Claude, ChatGPT and loopback callbacks.`,
+      `redirect_uri not allowed: ${rejected}. This connector accepts Claude, ChatGPT, Gemini and loopback callbacks.`,
       headers
     );
   }
@@ -81,7 +81,7 @@ export const POST = async (request: Request) => {
     : [...grantTypes, 'refresh_token'];
 
   const client = await createClient({
-    clientName: meta.client_name,
+    clientName: displayClientName(meta.client_name, meta.redirect_uris),
     redirectUris: meta.redirect_uris,
     tokenEndpointAuthMethod: authMethod,
     clientSecret,

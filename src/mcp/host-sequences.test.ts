@@ -71,6 +71,26 @@ const HOSTS: Host[] = [
     expectDomain: '',
     expectFrameDomains: ['https://*.preview.example.dev'],
   },
+  {
+    // PROVISIONAL (2026-12-05): written from the MCP spec and Google's
+    // connected-apps docs, not captured from the `[mcp]` log. Replace with the
+    // real sequence after the first live connect from gemini.google.com.
+    clientName: 'Gemini',
+    origin: 'https://gemini.google.com',
+    userAgent: 'Google-Gemini',
+    accept: 'application/json, text/event-stream',
+    clientInfo: { name: 'gemini', version: '1.0' },
+    protocolVersion: '2025-11-25',
+    sequence: [
+      { id: 1, method: 'initialize' },
+      { method: 'notifications/initialized' },
+      { id: 2, method: 'tools/list', params: {} },
+      { id: 3, method: 'resources/list', params: {} },
+      { id: 4, method: 'resources/read', params: { uri: 'ui://pilot/preview.html' } },
+    ],
+    expectDomain: 'https://pilot.example.com',
+    expectFrameDomains: ['https://*.preview.example.dev'],
+  },
 ];
 
 /** Probed by Claude.ai even when the server does not advertise the capability. */
@@ -149,8 +169,8 @@ for (const host of HOSTS) {
       assert.equal(step.payload.error, undefined, `${host.clientName} ${step.method} → ${JSON.stringify(step.payload.error)}`);
     }
 
-    const discover = results.find((r) => r.method === 'server/discover')!;
-    assert.equal(discover.payload.error.code, -32601);
+    const discover = results.find((r) => r.method === 'server/discover');
+    if (discover) assert.equal(discover.payload.error.code, -32601);
 
     for (const init of results.filter((r) => r.method === 'initialize')) {
       assert.equal(init.payload.result.protocolVersion, host.protocolVersion, 'negotiated version echoes the host');
@@ -183,9 +203,9 @@ for (const host of HOSTS) {
   });
 }
 
-test('ChatGPT and Claude receive identical tool lists (host only changes app metadata)', async () => {
-  const [a, b] = await Promise.all(HOSTS.map(replay));
+test('every host receives the identical tool list (host only changes app metadata)', async () => {
+  const [a, ...rest] = await Promise.all(HOSTS.map(replay));
   const names = (r: typeof a) =>
     (r.results.find((x) => x.method === 'tools/list')!.payload.result.tools as Array<{ name: string }>).map((t) => t.name);
-  assert.deepEqual(names(a), names(b));
+  for (const other of rest) assert.deepEqual(names(other), names(a));
 });
