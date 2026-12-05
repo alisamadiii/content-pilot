@@ -12,7 +12,7 @@ process.env.SESSION_GEMINI_MODEL = 'gemini-test-model';
 
 test('settings expose only the six edit tools plus our MCP tools — never shell or web; the only MCP server is ours', async () => {
   const { buildGeminiSettings, GEMINI_CORE_TOOLS } = await import('./gemini-setup');
-  const s = buildGeminiSettings('m');
+  const s = buildGeminiSettings(['m']);
   // 2026-10-18: the pilot MCP tool joins the allowlist under the CLI registry
   // name (tools.core also filters MCP tools) — deliberate change, see the
   // dedicated test below. 2026-12-05: list_changes + revert_files join it
@@ -40,7 +40,7 @@ test('settings expose only the six edit tools plus our MCP tools — never shell
 
 test('token diet: no narration, no dir tree, no plan/agents, turn cap, skip next-speaker check', async () => {
   const { buildGeminiSettings, GEMINI_MAX_TURNS } = await import('./gemini-setup');
-  const s = buildGeminiSettings('m');
+  const s = buildGeminiSettings(['m']);
   assert.equal(s.general.topicUpdateNarration, false);
   assert.equal(s.context.includeDirectoryTree, false);
   assert.equal(s.general.plan.enabled, false);
@@ -57,7 +57,7 @@ test('token diet: no narration, no dir tree, no plan/agents, turn cap, skip next
 // smartness pass); the level is now SESSION_GEMINI_THINKING-configurable.
 test('model aliases force MEDIUM thinking (was LOW) on the gemini-3 base and pin the configured model', async () => {
   const { buildGeminiSettings } = await import('./gemini-setup');
-  const aliases = buildGeminiSettings('gemini-x').modelConfigs.aliases as Record<string, {
+  const aliases = buildGeminiSettings(['gemini-x']).modelConfigs.aliases as Record<string, {
     extends: string;
     modelConfig: Record<string, unknown>;
   }>;
@@ -84,7 +84,17 @@ test('writeGeminiRuntime writes the deny policy + settings under the isolated ho
   );
   assert.equal((policy.match(/interactive = false/g) ?? []).length, 2);
   const settings = JSON.parse(readFileSync(join(ws, '.gemini-home', '.gemini', 'settings.json'), 'utf8'));
-  assert.deepEqual(settings, mod.buildGeminiSettings('gemini-test-model'));
+  // DELIBERATELY CHANGED 2026-12-05: the runtime pins every /workspaces Gemini
+  // model plus the env default, so `-m <model>` per run needs no rewrite.
+  assert.deepEqual(settings, mod.buildGeminiSettings());
+  const pinned = settings.modelConfigs.aliases as Record<string, { extends: string; modelConfig: { model?: string } }>;
+  for (const name of [...mod.geminiRuntimeModels()]) {
+    assert.equal(pinned[name]?.extends, 'chat-base-3', name);
+    assert.equal(pinned[name]?.modelConfig.model, name);
+  }
+  assert.ok(mod.geminiRuntimeModels().includes('gemini-test-model'));
+  assert.ok(mod.geminiRuntimeModels().includes('gemini-2.5-flash'));
+  assert.equal(new Set(mod.geminiRuntimeModels()).size, mod.geminiRuntimeModels().length, 'no duplicates');
   assert.deepEqual(logs, [`gemini runtime written (${mod.GEMINI_HOME})`]);
 });
 
@@ -109,7 +119,7 @@ test('writeGeminiRuntime is idempotent and never throws — a write failure is l
 
 test('gemini settings register the pilot replace tool as a trusted stdio MCP server', async () => {
   const { buildGeminiSettings } = await import('./gemini-setup');
-  const settings = buildGeminiSettings('gemini-3.1-flash-lite', '/srv/app');
+  const settings = buildGeminiSettings(['gemini-3.1-flash-lite'], '/srv/app');
   assert.deepEqual(settings.mcpServers.pilot, {
     command: '/srv/app/node_modules/.bin/tsx',
     args: ['/srv/app/src/preview/replace-mcp-server.ts'],
@@ -120,7 +130,7 @@ test('gemini settings register the pilot replace tool as a trusted stdio MCP ser
 
 test('tools.core lists the pilot MCP tool under the CLI registry name, or the model cannot call it (2026-10-18)', async () => {
   const { buildGeminiSettings, GEMINI_MCP_TOOL_NAMES } = await import('./gemini-setup');
-  const s = buildGeminiSettings('gemini-3.1-flash-lite');
+  const s = buildGeminiSettings(['gemini-3.1-flash-lite']);
   // 2026-12-05: list_changes + revert_files join replace_in_files.
   // DELIBERATELY changed 2026-12-05 (later the same day): publish + end_session added.
   assert.deepEqual(GEMINI_MCP_TOOL_NAMES, [

@@ -3,22 +3,22 @@ import { db } from '@/db';
 import { appSetting } from '@/db/schema';
 import { repoColor } from '@/lib/repo-color';
 import { listWorkspaces } from '@/lib/repos';
-import { DeleteCloneButton, ProviderForm } from './repo-actions';
+import { normalizeModel, normalizeProvider } from '@/lib/settings-rules';
+import { AiForms, DeleteCloneButton } from './repo-actions';
 
 export const dynamic = 'force-dynamic';
 
 const ReposPage = async () => {
-  const [rows, providerRows] = await Promise.all([
+  const [rows, providerRows, modelRows] = await Promise.all([
     listWorkspaces(),
     db.select().from(appSetting).where(like(appSetting.key, 'ai_provider:%')),
+    db.select().from(appSetting).where(like(appSetting.key, 'ai_model:%')),
   ]);
-  // Default gemini; only an explicit `claude` value selects Claude.
-  const providers = new Map(
-    providerRows.map((r) => [
-      r.key.slice('ai_provider:'.length),
-      r.value === 'claude' ? 'claude' : 'gemini',
-    ])
-  );
+  // New workspaces start on gemini; a project flipped to claude defaults to
+  // sonnet. A stored model the current provider does not offer reads as that
+  // provider's default.
+  const providerRaw = new Map(providerRows.map((r) => [r.key.slice('ai_provider:'.length), r.value]));
+  const modelRaw = new Map(modelRows.map((r) => [r.key.slice('ai_model:'.length), r.value]));
 
   return (
     <>
@@ -38,11 +38,14 @@ const ReposPage = async () => {
               <th>repository</th>
               <th>branch</th>
               <th>ai</th>
+              <th>model</th>
               <th></th>
             </tr>
           </thead>
           <tbody>
             {rows.map((row) => {
+              const provider = normalizeProvider(providerRaw.get(row.projectId));
+              const model = normalizeModel(provider, modelRaw.get(row.projectId));
               return (
                 <tr key={row.projectId}>
                   <td className="muted">{row.projectId}</td>
@@ -68,16 +71,7 @@ const ReposPage = async () => {
                     </a>
                   </td>
                   <td className="muted">{row.branch}</td>
-                  <td>
-                    <ProviderForm
-                      projectId={row.projectId}
-                      value={
-                        (providers.get(row.projectId) ?? 'gemini') as
-                          | 'claude'
-                          | 'gemini'
-                      }
-                    />
-                  </td>
+                  <AiForms projectId={row.projectId} provider={provider} model={model} />
                   <td>
                     <DeleteCloneButton
                       projectId={row.projectId}

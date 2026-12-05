@@ -87,6 +87,7 @@ const run = (mode: string, over: Partial<Parameters<Mod['runSessionGemini']>[0]>
   const events: unknown[] = [];
   const promise = mod.runSessionGemini({
     cwd: ws,
+    model: 'gemini-fake',
     prompt: 'Change the headline',
     claudeSessionId: null,
     onEvent: (e) => events.push(e),
@@ -110,7 +111,7 @@ test('happy path: session id, streamed text + tool events, result text, tokens â
     inputTokens: 1000,
     outputTokens: 10,
     cacheReadTokens: null,
-    costUsd: mod.geminiCostUsd(1000, 10),
+    costUsd: mod.geminiCostUsd('gemini-fake', 1000, 10),
   });
   assert.deepEqual(events, [
     mod.toHubTextDelta('Hel'),

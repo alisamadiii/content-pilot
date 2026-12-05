@@ -5,6 +5,8 @@ import { decryptSecret, encryptSecret, hasSecretKey } from './secret-box';
 import {
   clampMaxSessions,
   MAX_SESSIONS_KEY,
+  modelKey,
+  normalizeModel,
   normalizeProvider,
   projectEnvKey,
   providerKey,
@@ -13,6 +15,7 @@ import {
 
 export {
   MAX_SESSIONS_KEY,
+  modelKey,
   projectEnvKey,
   providerKey,
   type AiProvider,
@@ -40,12 +43,19 @@ export const setSetting = async (key: string, value: string): Promise<void> => {
 };
 
 /**
- * The AI provider a project's chat sessions run on. Default is `gemini` (cheap) —
- * every project uses it unless Ali explicitly flips this to `claude` for a
- * paying client.
+ * The AI provider a project's chat sessions run on. A new workspace starts on
+ * `gemini`; Ali flips a project to `claude` (Sonnet, paid by the Max plan's
+ * API credits) on /workspaces.
  */
 export const getProvider = async (projectId: string): Promise<AiProvider> =>
   normalizeProvider(await getSetting(providerKey(projectId)));
+
+/**
+ * The model a project's chat runs on for `provider`, read per message so a
+ * change on /workspaces applies to the next message without a new session.
+ */
+export const getModel = async (projectId: string, provider: AiProvider): Promise<string> =>
+  normalizeModel(provider, await getSetting(modelKey(projectId)));
 
 /**
  * Effective cap on concurrent live preview sessions: the DB override when set
@@ -121,6 +131,7 @@ export const removeProjectSettings = async (projectId: string): Promise<void> =>
     .where(
       inArray(appSetting.key, [
         providerKey(projectId),
+        modelKey(projectId),
         projectEnvKey(projectId),
         `tier:${projectId}`,
         `gemini_tier:${projectId}`,

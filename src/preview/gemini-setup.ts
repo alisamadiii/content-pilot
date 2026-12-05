@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'fs';
 import { join, resolve } from 'path';
 import { config } from '../worker/config';
 import { previewConfig } from './config';
+import { AI_MODELS } from '@/lib/ai-models';
 
 /**
  * Gemini CLI runtime for headless edit sessions. Everything lives under an
@@ -98,18 +99,25 @@ export const GEMINI_MAX_TURNS = 60;
  * resolution (e.g. `gemini-3.1-flash-lite` → `gemini-3.5-flash-lite`); the
  * explicit entry pins whatever model name the env configures.
  */
-const modelAliases = (model: string, thinkingLevel = 'MEDIUM') => ({
+const modelAliases = (models: readonly string[], thinkingLevel = 'MEDIUM') => ({
   'chat-base-3': {
     extends: 'chat-base',
     modelConfig: {
       generateContentConfig: { thinkingConfig: { thinkingLevel } },
     },
   },
-  [model]: {
-    extends: 'chat-base-3',
-    modelConfig: { model },
-  },
+  ...Object.fromEntries(
+    models.map((model) => [model, { extends: 'chat-base-3', modelConfig: { model } }])
+  ),
 });
+
+/**
+ * Every model a project may pick on /workspaces plus the env default, each
+ * pinned once at boot so `-m <model>` per run needs no settings rewrite.
+ */
+export const geminiRuntimeModels = (): string[] => [
+  ...new Set([...AI_MODELS.gemini, previewConfig.geminiModel]),
+];
 
 /**
  * Our one custom tool (bulk literal replace) as a stdio MCP server. `trust`
@@ -133,7 +141,10 @@ export const pilotMcpServer = (root = process.cwd()) => {
   };
 };
 
-export const buildGeminiSettings = (model: string, root = process.cwd()) => ({
+export const buildGeminiSettings = (
+  models: readonly string[] = geminiRuntimeModels(),
+  root = process.cwd()
+) => ({
   general: {
     topicUpdateNarration: false,
     enableAutoUpdate: false,
@@ -147,7 +158,7 @@ export const buildGeminiSettings = (model: string, root = process.cwd()) => ({
   tools: { core: GEMINI_CORE_TOOLS },
   model: { maxSessionTurns: GEMINI_MAX_TURNS, skipNextSpeakerCheck: true },
   experimental: { enableAgents: false, gemma: false },
-  modelConfigs: { aliases: modelAliases(model, previewConfig.geminiThinkingLevel) },
+  modelConfigs: { aliases: modelAliases(models, previewConfig.geminiThinkingLevel) },
   mcpServers: { pilot: pilotMcpServer(root) },
 });
 
@@ -157,7 +168,7 @@ export const writeGeminiRuntime = (log: (message: string) => void): void => {
     writeFileSync(GEMINI_POLICY_PATH, POLICY);
     writeFileSync(
       join(GEMINI_DIR, 'settings.json'),
-      JSON.stringify(buildGeminiSettings(previewConfig.geminiModel), null, 2)
+      JSON.stringify(buildGeminiSettings(), null, 2)
     );
     log(`gemini runtime written (${GEMINI_HOME})`);
   } catch (error) {

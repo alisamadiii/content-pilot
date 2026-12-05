@@ -115,6 +115,8 @@ export type SessionClaudeRun = {
  */
 export const runSessionClaude = async (params: {
   cwd: string;
+  /** SDK model alias (sonnet / opus / haiku), resolved per project by chat.ts. */
+  model: string;
   prompt: string;
   claudeSessionId: string | null;
   onEvent: (event: unknown) => void;
@@ -155,7 +157,7 @@ export const runSessionClaude = async (params: {
     prompt: params.prompt,
     options: {
       cwd: params.cwd,
-      model: previewConfig.claudeModel,
+      model: params.model,
       ...(previewConfig.claudeThinkingTokens > 0
         ? { thinking: { type: 'enabled' as const, budgetTokens: previewConfig.claudeThinkingTokens } }
         : {}),

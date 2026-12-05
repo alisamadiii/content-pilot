@@ -5,6 +5,7 @@ import {
   checkAiAvailability,
   checkClaude,
   checkGemini,
+  effectiveProvider,
 } from './ai-availability';
 
 type Call = { url: string; init?: RequestInit };
@@ -104,4 +105,16 @@ test('providers are independent: a bad claude key never disables gemini', async 
   assert.equal(aiUnavailableReason('claude'), 'AI editing is misconfigured on this server (invalid API key).');
   assert.equal(aiUnavailableReason('gemini'), null);
   assert.equal(calls.length, 2);
+});
+
+// Backup rule (2026-12-05): Claude is the default, Gemini the backup; a
+// session bound to a provider whose key is missing/rejected runs on the other.
+test('effectiveProvider: bound provider when it is up; the other when only the bound one is down; bound when both are down', () => {
+  const down = (...names: string[]) => (p: string) => (names.includes(p) ? 'down' : null);
+  assert.equal(effectiveProvider('claude', down()), 'claude');
+  assert.equal(effectiveProvider('gemini', down()), 'gemini');
+  assert.equal(effectiveProvider('claude', down('claude')), 'gemini');
+  assert.equal(effectiveProvider('gemini', down('gemini')), 'claude');
+  assert.equal(effectiveProvider('claude', down('claude', 'gemini')), 'claude');
+  assert.equal(effectiveProvider('gemini', down('claude', 'gemini')), 'gemini');
 });

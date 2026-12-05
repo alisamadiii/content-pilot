@@ -155,11 +155,13 @@ test('extractTokens finds counts nested under stats', () => {
   assert.deepEqual(extractTokens({}), { input: null, output: null, cached: null });
 });
 
+// DELIBERATELY CHANGED 2026-12-05: geminiCostUsd takes the model first (per
+// project models need per-model prices); unlisted models use the env pair.
 test('geminiCostUsd computes from tokens, null when both absent', () => {
   // 200000 in * 0.15/1e6 + 1000 out * 0.6/1e6 = 0.03 + 0.0006
-  assert.ok(Math.abs(geminiCostUsd(200000, 1000)! - 0.0306) < 1e-9);
-  assert.equal(geminiCostUsd(null, null), null);
-  assert.ok(geminiCostUsd(1000, null)! > 0);
+  assert.ok(Math.abs(geminiCostUsd('gemini-3.1-flash-lite', 200000, 1000)! - 0.0306) < 1e-9);
+  assert.equal(geminiCostUsd('gemini-3.1-flash-lite', null, null), null);
+  assert.ok(geminiCostUsd('gemini-3.1-flash-lite', 1000, null)! > 0);
 });
 
 test('hub mappers emit the exact shapes the reducer folds', () => {

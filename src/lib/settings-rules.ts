@@ -1,10 +1,16 @@
 import { previewConfig } from '@/preview/config';
+import type { AiProvider } from './ai-models';
 
 // Pure rules behind src/lib/settings.ts, kept DB-free so they can be unit-tested
 // without a DATABASE_URL (importing @/db throws when it is unset).
 
 /** Per-project AI provider override key (`ai_provider:<projectId>`). */
 export const providerKey = (projectId: string) => `ai_provider:${projectId}`;
+
+/** Per-project model override key (`ai_model:<projectId>`), see ai-models.ts. */
+export const modelKey = (projectId: string) => `ai_model:${projectId}`;
+
+export { AI_MODELS, defaultModel, normalizeModel, type AiProvider } from './ai-models';
 
 /**
  * Per-project preview env values (`project_env:<projectId>`): one row holding
@@ -15,11 +21,11 @@ export const projectEnvKey = (projectId: string) => `project_env:${projectId}`;
 export const MAX_SESSIONS_KEY = 'max_preview_sessions';
 export const MAX_SESSIONS_CEILING = 20;
 
-export type AiProvider = 'claude' | 'gemini';
-
 /**
  * Only the exact string `claude` (any case, trimmed) selects Claude; anything
- * else (unset, typo, legacy) falls back to gemini — the cheap default.
+ * else (unset, typo, legacy) falls back to gemini. A new workspace therefore
+ * starts on Gemini; Ali flips it to Claude (Sonnet) on /workspaces when he
+ * wants to (2026-12-05: the Max plan's API credits pay for Claude).
  */
 export const normalizeProvider = (raw: string | null | undefined): AiProvider =>
   raw?.trim().toLowerCase() === 'claude' ? 'claude' : 'gemini';

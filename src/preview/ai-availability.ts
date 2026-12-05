@@ -19,6 +19,21 @@ const unavailableReason: Record<AiProvider, string | null> = {
 export const aiUnavailableReason = (provider: AiProvider): string | null =>
   unavailableReason[provider];
 
+/**
+ * The provider a message actually runs on: the session's bound provider, or
+ * the other one when the bound provider's key is missing/invalid and the
+ * other's is fine (Gemini is the backup for Claude and vice versa). Both down
+ * → the bound provider, so the caller fails the message with its reason.
+ */
+export const effectiveProvider = (
+  bound: AiProvider,
+  unavailable: (provider: AiProvider) => string | null = aiUnavailableReason
+): AiProvider => {
+  if (!unavailable(bound)) return bound;
+  const other: AiProvider = bound === 'claude' ? 'gemini' : 'claude';
+  return unavailable(other) ? bound : other;
+};
+
 export const checkAiAvailability = async (
   log: (message: string) => void
 ): Promise<void> => {

@@ -2,7 +2,7 @@ import { spawn } from 'child_process';
 import { existsSync } from 'fs';
 import type { ClaudeUsage } from './usage';
 import type { SessionClaudeRun } from './run-session-claude';
-import { previewConfig } from './config';
+import { geminiPriceFor, previewConfig } from './config';
 import { GEMINI_HOME, GEMINI_POLICY_PATH } from './gemini-setup';
 
 /** Gemini CLI exit code when `model.maxSessionTurns` is hit. */
@@ -241,19 +241,24 @@ export const toHubToolUse = (name: string, input: Record<string, unknown>) => ({
   message: { content: [{ type: 'tool_use', name, input }] },
 });
 
-/** Per-message cost from token counts (Gemini reports tokens, not dollars). */
+/**
+ * Per-message cost from token counts (Gemini reports tokens, not dollars),
+ * priced for the model that ran (config.geminiPrices, else the env pair).
+ */
 export const geminiCostUsd = (
+  model: string,
   input: number | null,
   output: number | null
-): number | null =>
-  input === null && output === null
-    ? null
-    : ((input ?? 0) * previewConfig.geminiInPricePerM +
-        (output ?? 0) * previewConfig.geminiOutPricePerM) /
-      1_000_000;
+): number | null => {
+  if (input === null && output === null) return null;
+  const price = geminiPriceFor(model);
+  return ((input ?? 0) * price.inPerM + (output ?? 0) * price.outPerM) / 1_000_000;
+};
 
 export const runSessionGemini = async (params: {
   cwd: string;
+  /** Gemini model name, resolved per project by chat.ts (`-m` on the spawn). */
+  model: string;
   prompt: string;
   claudeSessionId: string | null;
   onEvent: (event: unknown) => void;
@@ -276,7 +281,7 @@ export const runSessionGemini = async (params: {
   let failed = false;
   let stderr = '';
   const usage: ClaudeUsage = {
-    model: previewConfig.geminiModel,
+    model: params.model,
     inputTokens: null,
     outputTokens: null,
     costUsd: null,
@@ -284,7 +289,7 @@ export const runSessionGemini = async (params: {
 
   const args = [
     '-m',
-    previewConfig.geminiModel,
+    params.model,
     '--approval-mode',
     'auto_edit',
     '--output-format',
@@ -361,7 +366,7 @@ export const runSessionGemini = async (params: {
         usage.inputTokens = it.input;
         usage.outputTokens = it.output;
         usage.cacheReadTokens = it.cached;
-        usage.costUsd = geminiCostUsd(it.input, it.output);
+        usage.costUsd = geminiCostUsd(usage.model ?? params.model, it.input, it.output);
         if (it.failed) {
           failed = true;
           stderr = (it.error ?? 'gemini run failed').slice(-2000);

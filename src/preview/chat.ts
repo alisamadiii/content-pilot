@@ -2,7 +2,8 @@ import { and, asc, desc, eq, inArray, lt } from 'drizzle-orm';
 import { db } from '@/db';
 import { previewMessage, previewSession } from '@/db/schema';
 import { findSessionForbiddenPaths, SESSION_PROMPT } from '../worker/guardrails';
-import { aiUnavailableReason } from './ai-availability';
+import { aiUnavailableReason, effectiveProvider } from './ai-availability';
+import { getModel } from '@/lib/settings';
 import {
   commitTitle,
   countToolUses,
@@ -248,10 +249,21 @@ const processMessage = async (row: MessageRow) => {
 
   // Provider is bound at session creation; every message in the session runs
   // on the same agent (resume ids + cost accounting are provider-specific).
-  const provider = sessionRow.provider;
+  // Backup rule: when the bound provider's key is missing or rejected and the
+  // other provider is up, this message runs on the other one instead.
+  const boundProvider = sessionRow.provider;
+  const provider = effectiveProvider(boundProvider);
+  if (provider !== boundProvider) {
+    log(
+      `session ${row.sessionId}: ${boundProvider} unavailable (${aiUnavailableReason(boundProvider)}) — running ${provider} instead`
+    );
+  }
   const runAgent =
     provider === 'gemini' ? runSessionGemini : runSessionClaude;
   const costIsCumulative = provider === 'claude';
+  // Per message, so a model change on /workspaces applies to the next message.
+  // (projectId is nullable in the schema for legacy rows; no id → default model.)
+  const model = await getModel(sessionRow.projectId ?? '', provider);
   const sessionPrompt = SESSION_PROMPT;
 
   // Previews run without an AI key; chat can't. Fail instantly with a clear
@@ -407,10 +419,13 @@ const processMessage = async (row: MessageRow) => {
     // conversation and rely on the DB recap for continuity, keeping every
     // message near baseline. Claude caches history cheaply + resumes well, so
     // it keeps resuming.
-    const resumeId = provider === 'gemini' ? null : sessionRow.claudeSessionId;
+    // A stored id belongs to the bound provider: never hand it to the backup.
+    const resumeId =
+      provider === 'gemini' || provider !== boundProvider ? null : sessionRow.claudeSessionId;
 
     let run = await runAgent({
       cwd: session.dir,
+      model,
       prompt: resumeId ? prompt : await withRecap(prompt, provider === 'gemini' ? 'history' : 'recovery'),
       claudeSessionId: resumeId,
       signal: cancelController.signal,
@@ -434,6 +449,7 @@ const processMessage = async (row: MessageRow) => {
       );
       run = await runAgent({
         cwd: session.dir,
+        model,
         prompt: await withRecap(prompt, 'recovery'),
         claudeSessionId: null,
         signal: cancelController.signal,
@@ -569,6 +585,7 @@ const processMessage = async (row: MessageRow) => {
             : `Automated check: your last change broke the live preview.\n\n${problem.text}\n\nFix this now. Keep the requested change if possible, but the preview must render again. Do not ask questions — just repair it.`;
         const repair = await runAgent({
           cwd: session.dir,
+          model,
           // Repair runs are fresh Gemini conversations too: give them the
           // pinned context again so they don't rediscover the file.
           prompt: provider === 'gemini' && preamble ? `${preamble}\n\n---\n\n${repairPrompt}` : repairPrompt,

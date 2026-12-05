@@ -23,15 +23,17 @@ export const previewConfig = {
   installTimeoutMs: Number(process.env.INSTALL_TIMEOUT_MS) || 300_000,
   devReadyTimeoutMs: Number(process.env.DEV_READY_TIMEOUT_MS) || 120_000,
   messageTimeoutMs: Number(process.env.SESSION_MESSAGE_TIMEOUT_MS) || 600_000,
-  // Match the batch jobs model (haiku) — cheap + fast for content edits. Bump
-  // via SESSION_CLAUDE_MODEL if a client's edits need a stronger model.
-  claudeModel: process.env.SESSION_CLAUDE_MODEL || 'haiku',
+  // Server-wide default Claude model (SDK alias) for projects flipped to
+  // Claude. Sonnet since 2026-12-05 (the Max plan's API credits pay for it);
+  // /workspaces overrides per project via `ai_model:<projectId>`.
+  claudeModel: process.env.SESSION_CLAUDE_MODEL || 'sonnet',
   // Extended-thinking budget per Claude turn; 0 turns thinking off. A small
   // budget lets haiku plan multi-file edits instead of guessing.
   claudeThinkingTokens: Number(process.env.SESSION_CLAUDE_THINKING_TOKENS ?? 4000) || 0,
-  // Gemini is the default provider for unpaid projects. 3.1 Flash-Lite is the
-  // cheap tier (1M context); plain `gemini-3.1-flash` is not offered on the
-  // Gemini API — only the `-lite` variant is callable. Override via env.
+  // Gemini is the provider every new workspace starts on. 3.1 Flash-Lite is
+  // the cheap tier (1M context); plain `gemini-3.1-flash` is not offered on
+  // the Gemini API — only the `-lite` variant is callable. This is the boot /
+  // probe default; the per-project model comes from `ai_model:<projectId>`.
   geminiModel: process.env.SESSION_GEMINI_MODEL || 'gemini-3.1-flash-lite',
   // Gemini 3 thinking level (MINIMAL, LOW, MEDIUM, HIGH). MEDIUM trades a
   // little latency for far fewer wrong-element and half-done edits.
@@ -41,7 +43,40 @@ export const previewConfig = {
   // per model via env.
   geminiInPricePerM: Number(process.env.SESSION_GEMINI_IN_PRICE) || 0.15,
   geminiOutPricePerM: Number(process.env.SESSION_GEMINI_OUT_PRICE) || 0.6,
+  // Per-model Gemini prices once projects can pick their model:
+  // SESSION_GEMINI_PRICES='{"gemini-2.5-flash":[0.3,2.5]}' (USD per 1M in/out).
+  // Models not listed use the pair above.
+  geminiPrices: parseGeminiPrices(process.env.SESSION_GEMINI_PRICES),
 };
+
+export type GeminiPrice = { inPerM: number; outPerM: number };
+
+/** `{ "<model>": [inPerM, outPerM] }` → table; malformed input → {} (never throws). */
+export function parseGeminiPrices(raw: string | undefined): Record<string, GeminiPrice> {
+  if (!raw?.trim()) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, GeminiPrice> = {};
+    for (const [model, pair] of Object.entries(parsed)) {
+      if (!Array.isArray(pair) || pair.length !== 2) continue;
+      const [inPerM, outPerM] = pair.map(Number);
+      if (Number.isFinite(inPerM) && Number.isFinite(outPerM) && inPerM >= 0 && outPerM >= 0) {
+        out[model] = { inPerM, outPerM };
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/** The price pair for a Gemini model: the table entry, else the env default pair. */
+export const geminiPriceFor = (model: string): GeminiPrice =>
+  previewConfig.geminiPrices[model] ?? {
+    inPerM: previewConfig.geminiInPricePerM,
+    outPerM: previewConfig.geminiOutPricePerM,
+  };
 
 export const previewUrlFor = (sessionId: string) =>
   previewConfig.urlBase.replace('{id}', sessionId);

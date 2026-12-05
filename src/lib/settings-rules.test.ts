@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  AI_MODELS,
   clampMaxSessions,
+  defaultModel,
   MAX_SESSIONS_CEILING,
   MAX_SESSIONS_KEY,
+  modelKey,
+  normalizeModel,
   normalizeProvider,
   providerKey,
 } from './settings-rules';
@@ -19,6 +23,8 @@ test('setting keys are namespaced per project', () => {
 // DELIBERATE CHANGE (root-only sites): app-folder override removed.
 // Its path-sanitizer tests went with it.
 
+// 2026-12-05: a new workspace starts on Gemini (Ali's call, kept); Claude is
+// flipped on per project on /workspaces and then runs Sonnet by default.
 test('normalizeProvider: only "claude" (any case, trimmed) selects claude', () => {
   assert.equal(normalizeProvider('claude'), 'claude');
   assert.equal(normalizeProvider('  Claude '), 'claude');
@@ -63,4 +69,28 @@ test('workspace tiers are gone from settings-rules (2026-12-01)', async () => {
   for (const name of ['TIERS', 'tierKey', 'normalizeTier', 'tierAllowsAi', 'tierAllowsNewPages', 'FREE_TIER_MESSAGE']) {
     assert.equal(rules[name], undefined, name);
   }
+});
+
+// Per-project model (2026-12-05): the MODEL column on /workspaces.
+test('modelKey is namespaced per project', () => {
+  assert.equal(modelKey('11111111-1111-4111-8111-111111111111'), 'ai_model:11111111-1111-4111-8111-111111111111');
+});
+
+test('AI_MODELS: sonnet and gemini-3.1-flash-lite are the defaults (first entries)', () => {
+  assert.equal(defaultModel('claude'), 'sonnet');
+  assert.equal(defaultModel('gemini'), 'gemini-3.1-flash-lite');
+  assert.deepEqual(AI_MODELS.claude, ['sonnet', 'opus', 'haiku']);
+  assert.ok(AI_MODELS.gemini.includes('gemini-2.5-flash'));
+});
+
+test('normalizeModel: a listed model is kept; unknown, other-provider, blank and null fall back to the default', () => {
+  assert.equal(normalizeModel('claude', 'opus'), 'opus');
+  assert.equal(normalizeModel('claude', ' haiku '), 'haiku');
+  assert.equal(normalizeModel('gemini', 'gemini-2.5-flash'), 'gemini-2.5-flash');
+  assert.equal(normalizeModel('claude', 'gemini-2.5-flash'), 'sonnet');
+  assert.equal(normalizeModel('gemini', 'opus'), 'gemini-3.1-flash-lite');
+  assert.equal(normalizeModel('claude', 'claude-opus-4-1'), 'sonnet');
+  assert.equal(normalizeModel('claude', ''), 'sonnet');
+  assert.equal(normalizeModel('claude', null), 'sonnet');
+  assert.equal(normalizeModel('gemini', undefined), 'gemini-3.1-flash-lite');
 });
