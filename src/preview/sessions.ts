@@ -401,6 +401,10 @@ export const resetSession = async (row: SessionRow) => {
     .set({
       resetRequestedAt: null,
       claudeSessionId: null,
+      // The next Claude run is a fresh conversation, so its cumulative
+      // total starts from zero; keeping the old baseline under-counted the
+      // next message's cost (2026-12-06).
+      claudeCostUsd: 0,
       updatedAt: new Date(),
     })
     .where(eq(previewSession.id, row.id));

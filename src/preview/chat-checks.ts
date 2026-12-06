@@ -125,3 +125,37 @@ export const verifyChanges = async (
   }
   return null;
 };
+
+/**
+ * The bracketed tail of the "message done" log line. `cost` is the stored
+ * per-message cost (delta for a resumed Claude conversation, whole run cost
+ * otherwise); `models` is the SDK's per-model split so a prod log line can be
+ * checked against the Console without the DB. `fresh` marks a Claude run that
+ * did not resume (first message, reset, stale retry): its whole context was
+ * re-sent and re-cached.
+ */
+export const describeRun = (run: {
+  provider: string;
+  toolCalls: number;
+  usage: { inputTokens: number | null; outputTokens: number | null };
+  messageCost: number | null;
+  modelCosts?: Record<string, number> | null;
+  resumed: boolean;
+}): string => {
+  const parts = [
+    run.provider,
+    `tools=${run.toolCalls}`,
+    `in=${run.usage.inputTokens ?? '?'}`,
+    `out=${run.usage.outputTokens ?? '?'}`,
+    `cost=${run.messageCost === null ? '?' : `$${run.messageCost.toFixed(4)}`}`,
+  ];
+  if (run.modelCosts && Object.keys(run.modelCosts).length) {
+    const models = Object.entries(run.modelCosts)
+      .sort((a, b) => b[1] - a[1])
+      .map(([model, cost]) => `${model}:${cost.toFixed(4)}`)
+      .join(',');
+    parts.push(`models=${models}`);
+  }
+  if (run.provider === 'claude' && !run.resumed) parts.push('fresh');
+  return parts.join(' ');
+};

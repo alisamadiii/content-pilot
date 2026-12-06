@@ -61,3 +61,25 @@ test('addUsage sums cacheReadTokens and keeps null when neither run reports it',
   assert.equal(addUsage(usage(1, 1, null), usage(1, 1, null)).cacheReadTokens, null);
   assert.equal(addUsage(a, usage(1, 1, null)).cacheReadTokens, 80);
 });
+
+// 2026-12-06: a $0.073 message was stored as $0.0188. The run was a fresh
+// conversation (the session had just been reset), so its total_cost_usd was
+// the whole message cost, but it was still diffed against the old baseline.
+test('resolveMessageCost cumulative + resumed=false: whole run cost, baseline reset, even above prev', () => {
+  const r = resolveMessageCost(0.073, 0.054, true, false);
+  assert.equal(r.messageCost, 0.073);
+  assert.equal(r.newSessionTotal, 0.073);
+});
+
+test('resolveMessageCost cumulative + resumed=true keeps the delta (default)', () => {
+  const explicit = resolveMessageCost(0.073, 0.054, true, true);
+  const implicit = resolveMessageCost(0.073, 0.054, true);
+  assert.ok(Math.abs(explicit.messageCost - 0.019) < 1e-9);
+  assert.deepEqual(explicit, implicit);
+});
+
+test('resolveMessageCost per-message (gemini) ignores resumed', () => {
+  const r = resolveMessageCost(0.004, 0.02, false, false);
+  assert.equal(r.messageCost, 0.004);
+  assert.ok(Math.abs(r.newSessionTotal - 0.024) < 1e-9);
+});

@@ -45,17 +45,25 @@ export const addUsage = (
  * Converts a run's reported cost into the per-message cost to store, plus the
  * new cumulative total to persist on the session. Claude's total_cost_usd is
  * CUMULATIVE for the resumed conversation, so the per-message cost is the delta
- * against the session's last-seen total (a drop below it means a fresh
- * conversation — stale-resume recovery — and the run's total IS the message's
- * cost). Gemini's cost is already per-message, so it is stored as-is and simply
- * added to the running session total.
+ * against the session's last-seen total when the run resumed that
+ * conversation; a run that started fresh (`resumed` false, or a total that
+ * dropped below the baseline) reports the message's whole cost. Gemini's cost
+ * is already per-message, so it is stored as-is and simply added to the
+ * running session total.
  */
 export const resolveMessageCost = (
   runCost: number,
   prevSessionTotal: number,
-  costIsCumulative: boolean
+  costIsCumulative: boolean,
+  // Whether the run actually continued the conversation the session total
+  // belongs to. A fresh conversation (first message, reset, stale-resume
+  // retry, transcript missing) reports its own cost as the cumulative total,
+  // so the delta against the old baseline would under-count it. 2026-12-06:
+  // a $0.073 message was stored as $0.0188 this way.
+  resumed = true
 ): { messageCost: number; newSessionTotal: number } => {
   if (costIsCumulative) {
+    if (!resumed) return { messageCost: runCost, newSessionTotal: runCost };
     const messageCost =
       runCost >= prevSessionTotal ? runCost - prevSessionTotal : runCost;
     return { messageCost, newSessionTotal: runCost };

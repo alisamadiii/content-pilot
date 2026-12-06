@@ -6,6 +6,9 @@ import {
   type HookCallback,
   type PreToolUseHookInput,
 } from '@anthropic-ai/claude-agent-sdk';
+import { mkdirSync } from 'fs';
+import { join } from 'path';
+import { config } from '../worker/config';
 import { SESSION_PROMPT } from '../worker/guardrails';
 import type { ClaudeUsage } from './usage';
 import { previewConfig } from './config';
@@ -22,6 +25,64 @@ import {
   revertText,
   revertToolInput,
 } from './pilot-tools';
+
+/**
+ * Claude Code's config home for chat runs (`CLAUDE_CONFIG_DIR`): transcripts
+ * under `projects/`, `.claude.json`, settings. Lives in the workspace volume
+ * like Gemini's `.gemini-home` because the default `~/.claude` is a Coolify
+ * volume mounted root-owned, which the app user cannot write. Without a
+ * writable home no transcript is saved, so `resume` fails on every message
+ * after the first and each one re-caches the whole context (found 2026-12-06).
+ */
+export const CLAUDE_HOME = join(config.workspaceDir, '.claude-home');
+
+export const ensureClaudeHome = (log: (message: string) => void): void => {
+  try {
+    mkdirSync(CLAUDE_HOME, { recursive: true });
+    log(`claude home ${CLAUDE_HOME}`);
+  } catch (error) {
+    log(`claude home not writable (${(error as Error).message}) — resume will not work`);
+  }
+};
+
+/** Env for the SDK subprocess: the parent's env plus the config home. */
+export const claudeRuntimeEnv = (
+  base: Record<string, string | undefined> = process.env
+): Record<string, string> => {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(base)) {
+    if (typeof value === 'string') env[key] = value;
+  }
+  env.CLAUDE_CONFIG_DIR = CLAUDE_HOME;
+  return env;
+};
+
+/**
+ * The model that did the work, from the SDK result's per-model usage map. The
+ * map also lists Claude Code's small helper calls (Haiku), in no useful order;
+ * `Object.keys()[0]` labelled a Sonnet run "haiku" (2026-12-06). Highest cost
+ * wins. Used only when no assistant message carried a model id.
+ */
+export const pickMainModel = (modelUsage: unknown): string | null => {
+  if (!modelUsage || typeof modelUsage !== 'object') return null;
+  let best: { model: string; cost: number } | null = null;
+  for (const [model, entry] of Object.entries(modelUsage as Record<string, unknown>)) {
+    const cost = Number((entry as { costUSD?: unknown } | null)?.costUSD ?? 0);
+    if (!best || cost > best.cost) best = { model, cost };
+  }
+  return best?.model ?? null;
+};
+
+/** `{ model: costUSD }` from the result's per-model usage, rounded for logs. */
+export const modelCostsFrom = (modelUsage: unknown): Record<string, number> | null => {
+  if (!modelUsage || typeof modelUsage !== 'object') return null;
+  const out: Record<string, number> = {};
+  for (const [model, entry] of Object.entries(modelUsage as Record<string, unknown>)) {
+    const cost = Number((entry as { costUSD?: unknown } | null)?.costUSD ?? 0);
+    out[model] = Math.round(cost * 10000) / 10000;
+  }
+  return Object.keys(out).length ? out : null;
+};
 
 /** Tool names as the SDK exposes them (`mcp__<server>__<tool>`). */
 export const REPLACE_TOOL_NAME = 'mcp__pilot__replace_in_files';
@@ -103,6 +164,8 @@ export type SessionClaudeRun = {
    * would make the next message resume a conversation that doesn't exist.
    */
   gotResult: boolean;
+  /** Per-model cost split from the SDK result (main loop + helper calls). */
+  modelCosts?: Record<string, number> | null;
 };
 
 /**
@@ -133,6 +196,7 @@ export const runSessionClaude = async (params: {
   let gotResult = false;
   let failed = false;
   let stderr = '';
+  let modelCosts: Record<string, number> | null = null;
   const usage: ClaudeUsage = {
     model: null,
     inputTokens: null,
@@ -157,6 +221,7 @@ export const runSessionClaude = async (params: {
     prompt: params.prompt,
     options: {
       cwd: params.cwd,
+      env: claudeRuntimeEnv(),
       model: params.model,
       ...(previewConfig.claudeThinkingTokens > 0
         ? { thinking: { type: 'enabled' as const, budgetTokens: previewConfig.claudeThinkingTokens } }
@@ -213,9 +278,16 @@ export const runSessionClaude = async (params: {
           usage.costUsd = event.total_cost_usd;
         }
         if (event.modelUsage && typeof event.modelUsage === 'object') {
-          usage.model = Object.keys(event.modelUsage)[0] ?? null;
+          usage.model ??= pickMainModel(event.modelUsage);
+          modelCosts = modelCostsFrom(event.modelUsage);
         }
         continue; // the pump emits its own message-done event
+      }
+      // The main loop's model id rides on every assistant message; the first
+      // one is the label (helper calls never appear here).
+      if (message.type === 'assistant' && !usage.model) {
+        const model = (message as { message?: { model?: unknown } }).message?.model;
+        if (typeof model === 'string' && model) usage.model = model;
       }
       // Forward assistant activity: whole content blocks (tool_use) plus
       // partial-message deltas (thinking/text) for the live-typing feel.
@@ -241,5 +313,6 @@ export const runSessionClaude = async (params: {
     usage,
     stderr,
     gotResult,
+    modelCosts,
   };
 };

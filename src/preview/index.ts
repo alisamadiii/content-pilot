@@ -4,6 +4,7 @@ import { client } from '@/db';
 import { ensureWorkspace } from '../worker/config';
 import { checkAiAvailability } from './ai-availability';
 import { writeGeminiRuntime } from './gemini-setup';
+import { ensureClaudeHome } from './run-session-claude';
 import { previewConfig, previewFrameAncestors } from './config';
 import { startProxy } from './proxy';
 import {
@@ -45,6 +46,9 @@ const main = async () => {
   // Gemini sessions run from an isolated config home: trimmed tool set, no
   // narration/dir tree, LOW thinking, plus the deny policy (no shell/network).
   writeGeminiRuntime(log);
+  // Claude Code's config home (transcripts for `resume`) in the workspace
+  // volume; the default ~/.claude is not writable in the container.
+  ensureClaudeHome(log);
 
   startProxy(previewConfig.proxyPort);
   console.log(`[preview] frame-ancestors: ${previewFrameAncestors().join(' ')}`);

@@ -47,3 +47,38 @@ test('chat allowlist names replace_in_files, list_changes, revert_files, publish
   ]);
   assert.equal(REPLACE_TOOL_NAME, 'mcp__pilot__replace_in_files');
 });
+
+// 2026-12-06: prod ran with ~/.claude root-owned (Coolify volume), so Claude
+// Code never saved a transcript and every message after the first failed to
+// resume. The SDK subprocess now gets a config home inside the workspace.
+import { CLAUDE_HOME, claudeRuntimeEnv, modelCostsFrom, pickMainModel } from './run-session-claude';
+import { config } from '../worker/config';
+import { sep } from 'node:path';
+
+test('CLAUDE_HOME is <WORKSPACE_DIR>/.claude-home and claudeRuntimeEnv points CLAUDE_CONFIG_DIR at it', () => {
+  assert.equal(CLAUDE_HOME, `${config.workspaceDir}${sep}.claude-home`);
+  const env = claudeRuntimeEnv({ PATH: '/bin', EMPTY: undefined, CLAUDE_CONFIG_DIR: '/elsewhere' });
+  assert.equal(env.CLAUDE_CONFIG_DIR, CLAUDE_HOME);
+  assert.equal(env.PATH, '/bin');
+  assert.ok(!('EMPTY' in env));
+});
+
+// 2026-12-06: the session page said "claude-haiku-4-5" for a Sonnet project
+// because the label was Object.keys(modelUsage)[0] and the map also lists
+// Claude Code's Haiku helper calls.
+test('pickMainModel takes the highest-cost entry, not the first key', () => {
+  const modelUsage = {
+    'claude-haiku-4-5-20251001': { costUSD: 0.0028 },
+    'claude-sonnet-4-6': { costUSD: 0.0702 },
+  };
+  assert.equal(pickMainModel(modelUsage), 'claude-sonnet-4-6');
+  assert.equal(pickMainModel({}), null);
+  assert.equal(pickMainModel(undefined), null);
+  assert.equal(pickMainModel({ only: {} }), 'only');
+});
+
+test('modelCostsFrom rounds each model cost to 4 dp and is null when empty', () => {
+  assert.deepEqual(modelCostsFrom({ a: { costUSD: 0.07019999 }, b: { costUSD: 0.00284 } }), { a: 0.0702, b: 0.0028 });
+  assert.equal(modelCostsFrom({}), null);
+  assert.equal(modelCostsFrom(null), null);
+});

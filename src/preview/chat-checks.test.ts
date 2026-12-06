@@ -15,6 +15,7 @@ import {
   stripHtml,
   touchesSharedCms,
   verifyChanges,
+  describeRun,
 } from './chat-checks';
 
 // ------------------------------------------------------------- pure helpers
@@ -186,4 +187,32 @@ test('mergeSessionAction: publish wins over end in either order; null keeps the 
   assert.equal(mergeSessionAction('end', 'publish'), 'publish');
   assert.equal(mergeSessionAction('publish', 'end'), 'publish');
   assert.equal(mergeSessionAction('publish', null), 'publish');
+});
+
+// 2026-12-06: the done log line carries the stored per-message cost and the
+// SDK's per-model split so prod spend can be checked against the Console.
+test('describeRun prints cost, sorted model split, and "fresh" for a non-resumed Claude run', () => {
+  const line = describeRun({
+    provider: 'claude',
+    toolCalls: 2,
+    usage: { inputTokens: 67570, outputTokens: 333 },
+    messageCost: 0.0730,
+    modelCosts: { 'claude-haiku-4-5-20251001': 0.0028, 'claude-sonnet-4-6': 0.0702 },
+    resumed: false,
+  });
+  assert.equal(
+    line,
+    'claude tools=2 in=67570 out=333 cost=$0.0730 models=claude-sonnet-4-6:0.0702,claude-haiku-4-5-20251001:0.0028 fresh'
+  );
+});
+
+test('describeRun: resumed Claude run has no "fresh"; gemini never does; unknown cost prints ?', () => {
+  assert.equal(
+    describeRun({ provider: 'claude', toolCalls: 0, usage: { inputTokens: 10, outputTokens: 1 }, messageCost: 0.01, resumed: true }),
+    'claude tools=0 in=10 out=1 cost=$0.0100'
+  );
+  assert.equal(
+    describeRun({ provider: 'gemini', toolCalls: 0, usage: { inputTokens: null, outputTokens: null }, messageCost: null, modelCosts: null, resumed: false }),
+    'gemini tools=0 in=? out=? cost=?'
+  );
 });

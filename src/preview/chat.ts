@@ -13,6 +13,7 @@ import {
   type SessionAction,
   REJECTED_MESSAGE,
   verifyChanges,
+  describeRun,
 } from './chat-checks';
 import {
   changedFiles,
@@ -181,8 +182,13 @@ const finishMessage = async (
   reply: string | null,
   // Claude's total_cost_usd is CUMULATIVE for the resumed conversation; Gemini
   // reports the per-message cost directly. Default cumulative (claude).
-  costIsCumulative = true
-) => {
+  costIsCumulative = true,
+  // Claude only: did this run continue the conversation the session's running
+  // total belongs to? False for a fresh conversation (first message, reset,
+  // stale-resume retry), whose total is the message's whole cost.
+  resumed = true
+): Promise<{ messageCost: number | null }> => {
+  let messageCostOut: number | null = null;
   if (typeof fields.costUsd === 'number') {
     const [session] = await db
       .select({ claudeCostUsd: previewSession.claudeCostUsd })
@@ -191,8 +197,10 @@ const finishMessage = async (
     const { messageCost, newSessionTotal } = resolveMessageCost(
       fields.costUsd,
       session?.claudeCostUsd ?? 0,
-      costIsCumulative
+      costIsCumulative,
+      resumed
     );
+    messageCostOut = messageCost;
     fields = { ...fields, costUsd: messageCost };
     await db
       .update(previewSession)
@@ -223,6 +231,7 @@ const finishMessage = async (
     },
     row.id
   );
+  return { messageCost: messageCostOut };
 };
 
 const processMessage = async (row: MessageRow) => {
@@ -422,6 +431,9 @@ const processMessage = async (row: MessageRow) => {
     // A stored id belongs to the bound provider: never hand it to the backup.
     const resumeId =
       provider === 'gemini' || provider !== boundProvider ? null : sessionRow.claudeSessionId;
+    // Whether the Claude run continued the conversation the session's running
+    // cost total belongs to (cost delta) or started a fresh one (whole cost).
+    let resumed = Boolean(resumeId);
 
     let run = await runAgent({
       cwd: session.dir,
@@ -447,6 +459,7 @@ const processMessage = async (row: MessageRow) => {
       log(
         `session ${row.sessionId}: stale ${provider} session ${sessionRow.claudeSessionId} — retrying fresh with recap`
       );
+      resumed = false;
       run = await runAgent({
         cwd: session.dir,
         model,
@@ -477,6 +490,7 @@ const processMessage = async (row: MessageRow) => {
 
     // Accumulated across the initial run and any self-repair runs below.
     let usage = { ...run.usage };
+    let modelCosts = run.modelCosts ?? null;
     // A run that never emitted `result` (SIGKILL on timeout) may not have
     // written its transcript — persisting its session id would point the next
     // message's --resume at a conversation that doesn't exist. Keep the last
@@ -523,7 +537,9 @@ const processMessage = async (row: MessageRow) => {
           errorDetail: sanitize(run.stderr) || null,
           ...usage,
         },
-        null
+        null,
+        costIsCumulative,
+        resumed
       );
       return;
     }
@@ -536,7 +552,9 @@ const processMessage = async (row: MessageRow) => {
       await finishMessage(
         row,
         { status: 'rejected', error: REJECTED_MESSAGE, ...usage },
-        REJECTED_MESSAGE
+        REJECTED_MESSAGE,
+        costIsCumulative,
+        resumed
       );
     };
     const forbidden = findSessionForbiddenPaths(changed);
@@ -596,6 +614,7 @@ const processMessage = async (row: MessageRow) => {
           onEvent,
         });
         usage = addUsage(usage, repair.usage, !costIsCumulative);
+        if (repair.modelCosts) modelCosts = repair.modelCosts;
         if (repair.gotResult && repair.claudeSessionId) {
           claudeSessionId = repair.claudeSessionId;
         }
@@ -635,7 +654,8 @@ const processMessage = async (row: MessageRow) => {
             ...usage,
           },
           null,
-          costIsCumulative
+          costIsCumulative,
+          resumed
         );
         return;
       }
@@ -662,11 +682,12 @@ const processMessage = async (row: MessageRow) => {
       await emitEvent(row.sessionId, 'commit', { sha, files: changed }, row.id);
     }
 
-    await finishMessage(
+    const { messageCost } = await finishMessage(
       row,
       { status: 'done', commitSha: sha, ...usage, toolCalls },
       scrubSkillJargon(resultText, invocation?.name ?? null) || 'Done.',
-      costIsCumulative
+      costIsCumulative,
+      resumed
     );
     if (sessionAction) {
       // After message-done so the hub sees the turn finished (the pilot's
@@ -674,7 +695,7 @@ const processMessage = async (row: MessageRow) => {
       await emitEvent(row.sessionId, 'session-action', { action: sessionAction }, row.id);
     }
     log(
-      `session ${row.sessionId}: message #${row.id} done${sha ? ` — ${sha.slice(0, 7)}` : ' (no changes)'} [${provider} tools=${toolCalls} in=${usage.inputTokens ?? '?'} out=${usage.outputTokens ?? '?'}]`
+      `session ${row.sessionId}: message #${row.id} done${sha ? ` — ${sha.slice(0, 7)}` : ' (no changes)'} [${describeRun({ provider, toolCalls, usage, messageCost, modelCosts, resumed })}]`
     );
   } catch (error) {
     const message = sanitize((error as Error).message || 'unknown error');
