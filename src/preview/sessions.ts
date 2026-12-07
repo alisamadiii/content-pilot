@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from 'child_process';
 import { eq } from 'drizzle-orm';
-import { existsSync } from 'fs';
+import { existsSync, rmSync } from 'fs';
 import { createServer } from 'net';
 import { join } from 'path';
 import { db } from '@/db';
@@ -34,6 +34,8 @@ import {
   allowedHostSuffix,
   assertSiteRoot,
   devCommand,
+  installMarker,
+  installUpToDate,
   publicEndpoint,
   salientError,
   USER_CODE_ENV_KEYS,
@@ -388,7 +390,19 @@ export const resetSession = async (row: SessionRow) => {
   const session = live.get(row.id);
   if (!session) return;
   log(`session ${row.id}: resetting to production`);
-  await resetBranchToDefault({ dir: session.dir, branch: row.branch });
+  try {
+    await resetBranchToDefault({ dir: session.dir, branch: row.branch });
+  } catch (error) {
+    // A failed fetch/checkout used to leave resetRequestedAt set forever, so
+    // the Restart that waits on it never ran and the old UI stayed with no
+    // sign of why (2026-12-07). Give up on this reset; the restart proceeds.
+    log(`session ${row.id}: reset failed — ${sanitize((error as Error).message)}`);
+    await db
+      .update(previewSession)
+      .set({ resetRequestedAt: null, updatedAt: new Date() })
+      .where(eq(previewSession.id, row.id));
+    return;
+  }
   // Clear the resumed AI context and the whole transcript (also drops any
   // queued messages, so nothing re-applies on top of the reset).
   await db.delete(previewMessage).where(eq(previewMessage.sessionId, row.id));
@@ -436,9 +450,11 @@ const stopChild = (child: ChildProcess) =>
 
 /**
  * "Restart" (and saved env values): respawns the dev server on the same port
- * with a fresh env, so new project env values apply. Files and chat are left
- * alone. Called from reconcile only when the session is ready, idle and not
- * mid-reset.
+ * with a fresh env, so new project env values apply. A Restart runs after the
+ * reset (which fetched the latest production), so the deps are re-checked
+ * here: a lockfile that changed on GitHub reinstalls, the dev caches are
+ * cleared and the analyzer is re-injected. Called from reconcile only when
+ * the session is ready, idle and not mid-reset.
  */
 export const restartDevServer = async (row: SessionRow) => {
   const session = live.get(row.id);
@@ -458,6 +474,23 @@ export const restartDevServer = async (row: SessionRow) => {
   if (live.get(row.id) !== session) return;
   let output: () => string = () => '';
   try {
+    // New commits can change dependencies or the framework config. The install
+    // hash marker skips npm when the lockfile is unchanged.
+    if (
+      existsSync(join(session.dir, 'package.json')) &&
+      !installUpToDate(session.dir, installMarker(session.dir))
+    ) {
+      await setStatus(row.id, 'installing');
+      await installDeps(session.dir);
+      // npm artifacts (lockfile rewrites) must not read as edits.
+      await discardChanges(session.dir);
+      await setStatus(row.id, 'restarting');
+    }
+    for (const cache of ['node_modules/.vite', 'ai-analyzer/.vite']) {
+      rmSync(join(session.dir, cache), { recursive: true, force: true });
+    }
+    const boot = injectAnalyzer(session.dir);
+    if (boot) session.boot = boot;
     session.projectEnv = await loadProjectEnv(session.projectId, session.dir);
     session.child = spawnDevServer(
       session.dir,
