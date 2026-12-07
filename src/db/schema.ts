@@ -236,7 +236,16 @@ export const previewMessage = pgTable(
     finishedAt: timestamp('finished_at'),
     createdAt: timestamp('created_at').notNull().defaultNow(),
   },
-  (table) => [index('idx_preview_message_session').on(table.sessionId, table.id)]
+  (table) => [
+    index('idx_preview_message_session').on(table.sessionId, table.id),
+    // Plan edit caps: count a project's `role:'user'` rows since a UTC window
+    // start (lib/edit-usage.ts), one index range per session.
+    index('idx_preview_message_session_role_created').on(
+      table.sessionId,
+      table.role,
+      table.createdAt
+    ),
+  ]
 );
 
 // Images the site owner attached in the hub chat. Bytes live OUTSIDE the

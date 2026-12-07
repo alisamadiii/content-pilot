@@ -76,3 +76,35 @@ test('no EDIT_TOKEN_SECRET configured means every token is rejected', () => {
     process.env.EDIT_TOKEN_SECRET = SECRET;
   }
 });
+
+// 2026-12-07: the hub may carry the plan's AI-edit caps in the token.
+test('a token carrying a well-formed limits claim yields it', () => {
+  assert.deepEqual(
+    verifyEditToken(mint({ projectId: P1, exp: future, limits: { editsPerDay: 15, editsPerMonth: 60 } })),
+    { projectId: P1, exp: future, limits: { editsPerDay: 15, editsPerMonth: 60 } }
+  );
+  assert.deepEqual(
+    verifyEditToken(mint({ projectId: P1, exp: future, limits: { editsPerDay: null, editsPerMonth: 60 } })),
+    { projectId: P1, exp: future, limits: { editsPerDay: null, editsPerMonth: 60 } }
+  );
+});
+
+test('a legacy token without limits is still accepted (deploy window)', () => {
+  assert.deepEqual(verifyEditToken(mint({ projectId: P1, exp: future })), { projectId: P1, exp: future });
+});
+
+test('malformed limits are rejected', () => {
+  const bad = [
+    { editsPerDay: '15', editsPerMonth: 60 },
+    { editsPerDay: -1, editsPerMonth: 60 },
+    { editsPerDay: 1.5, editsPerMonth: 60 },
+    { editsPerDay: 15 },
+    { editsPerDay: 15, editsPerMonth: 60, extra: true },
+    [15, 60],
+    'unlimited',
+    null,
+  ];
+  for (const limits of bad) {
+    assert.equal(verifyEditToken(mint({ projectId: P1, exp: future, limits })), null, JSON.stringify(limits));
+  }
+});

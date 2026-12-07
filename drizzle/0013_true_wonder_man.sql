@@ -1,0 +1,1 @@
+CREATE INDEX "idx_preview_message_session_role_created" ON "preview_message" USING btree ("session_id","role","created_at");

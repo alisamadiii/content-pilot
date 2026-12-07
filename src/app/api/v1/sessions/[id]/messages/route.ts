@@ -2,6 +2,11 @@ import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 import { client, db } from '@/db';
 import { previewAttachment, previewMessage, previewSession } from '@/db/schema';
+import {
+  evaluateEditLimits,
+  LIMIT_REACHED_MESSAGE,
+} from '@/lib/edit-limits';
+import { projectEditUsage } from '@/lib/edit-usage';
 import { loadSessionForEdit, sessionCorsHeaders } from '@/lib/session-auth';
 import {
   ATTACHMENT_ID_PATTERN,
@@ -49,7 +54,7 @@ export const POST = async (
   // finished sessions reject (loadSessionForEdit's 409).
   const loaded = await loadSessionForEdit(request, id);
   if ('response' in loaded) return loaded.response;
-  const { session, headers } = loaded;
+  const { session, auth, headers } = loaded;
 
   const parsed = messageSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
@@ -73,6 +78,29 @@ export const POST = async (
       { error: 'Too many pending requests. Please wait for the current ones to finish.' },
       { status: 429, headers }
     );
+  }
+
+  // The plan's edit caps ride in the hub's edit token; api-key callers (the hub
+  // server) and legacy sessions without a projectId are never capped. The hub
+  // matches on `code`, not the status, to show its limit pane.
+  const limits = auth.kind === 'edit-token' ? auth.payload.limits : undefined;
+  if (limits && session.projectId) {
+    const now = new Date();
+    const used = await projectEditUsage(session.projectId, now);
+    const verdict = evaluateEditLimits({ limits, used, now });
+    if (!verdict.ok) {
+      return Response.json(
+        {
+          error: LIMIT_REACHED_MESSAGE,
+          code: 'limit_reached',
+          scope: verdict.scope,
+          used,
+          limit: { day: limits.editsPerDay, month: limits.editsPerMonth },
+          resetsAt: verdict.resetsAt,
+        },
+        { status: 402, headers }
+      );
+    }
   }
 
   const attachments = parsed.data.attachments ?? [];
